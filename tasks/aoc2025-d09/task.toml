@@ -1,0 +1,13 @@
+id = "aoc2025-d09"
+class = "aoc"
+title = "Largest tile rectangle"
+source = "https://adventofcode.com/2025/day/9"
+generator = "orthogon"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { seed = 1, steps = 6, radius = 300 }
+bench = { seed = 1, steps = 62, radius = 48000 }
+bench2 = { seed = 1, steps = 88, radius = 48000 }
+small = { seed = 1, steps = 31, radius = 48000 }
+small2 = { seed = 1, steps = 44, radius = 48000 }
