@@ -1,0 +1,13 @@
+[package]
+name = "render-signals"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "render-signals-idiomatic"
+path = "idiomatic.rs"
+
+[[bin]]
+name = "render-signals-fast"
+path = "fast.rs"
