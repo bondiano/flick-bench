@@ -1,0 +1,8 @@
+{
+  "name": "flick-bench",
+  "private": true,
+  "description": "Runtime packages for the JavaScript output of the Flick implementations",
+  "dependencies": {
+    "@flick-lang/runtime": "0.3.0"
+  }
+}

@@ -32,7 +32,10 @@ pub fn generate(task: &Task, scale: &str, out: &Path) -> Result<(), String> {
     if let Some(dir) = out.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    fs::write(out, text).map_err(|e| format!("{}: {e}", out.display()))
+    // Write then rename, so a concurrent reader never sees a partial file.
+    let tmp = out.with_extension(format!("tmp{}", std::process::id()));
+    fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    fs::rename(&tmp, out).map_err(|e| format!("{}: {e}", out.display()))
 }
 
 /// A square grid whose walk from `^` covers about 30% of the cells, like real
