@@ -1,0 +1,47 @@
+# Builds the dashboard from dashboard/ and the `results` branch and deploys it
+# to GitHub Pages.
+name: pages
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["dashboard/**", ".github/workflows/pages.yml"]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Site
+        run: |
+          mkdir -p site
+          cp -R dashboard/. site/
+          if git fetch -q origin results; then
+            git worktree add -q ../results FETCH_HEAD
+            cp -R ../results/results site/results 2>/dev/null || mkdir -p site/results
+          else
+            mkdir -p site/results && echo '{"runs": []}' > site/results/index.json
+          fi
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: site }
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

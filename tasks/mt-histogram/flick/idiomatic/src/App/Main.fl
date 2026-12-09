@@ -1,0 +1,61 @@
+/// mt-histogram, idiomatic: one task per chunk, at most `T` running at a
+/// time through `parallel_all`; each chunk counts into its own histogram and
+/// the partial results are merged once at the end.
+module App.Main exposing (main)
+
+/// The partial results of one chunk.
+type alias Partial = { hist : List Int; acc : Int }
+
+/// `P` of the task.
+p : Int
+let p = 1000003
+
+/// The next minstd state, by Schrage's method so it stays within 32 bits.
+next : Int -> Int
+let next s =
+  let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+  if t > 0 then t else t + 2147483647
+
+/// The partial results of chunk `c`.
+chunk : Int -> Int -> Int ->{} Partial
+let chunk seed per_chunk c =
+  let hist = List.map_effect (fun _ -> Ref.make 0) (List.range 0 1024)
+  draw : Int -> Int -> Int ->{} Int
+  let rec draw s k acc =
+    if k == 0 then
+      acc
+    else
+      let v = next s
+      match List.get (v % 1024) hist with
+      | Some count -> Ref.update count (+ 1)
+      | None -> ()
+      draw v (k - 1) ((acc + v % p * (v % 1009)) % p)
+  let acc = draw (1 + (seed + c * 7919) % 2147483646) per_chunk 0
+  { hist = List.map_effect Ref.get hist; acc = acc }
+
+/// `<H> <A>` for `seed chunks per_chunk` on `threads` workers.
+run : List Int -> Int ->{Async} String
+let run nums threads =
+  let assert [seed, chunks, per_chunk] = nums as "the input is `seed chunks per_chunk`"
+  let partials =
+    List.range 0 chunks
+    |> List.map (fun c -> task { chunk seed per_chunk c })
+    |> parallel_all threads
+  let hist = List.fold_left (List.zip_with _2.hist (+) _1) (List.repeat 1024 0) partials
+  let h =
+    List.fold_left (fun h (b, n) -> (h + n % p * (b + 1)) % p) 0 (List.zip (List.range 0 1024) hist)
+  let a = List.fold_left (fun a part -> (a + part.acc) % p) 0 partials
+  "\{show h} \{show a}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ...rest] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    let nums = String.split " " (String.trim text) |> List.filter_map Int.parse
+    let threads = List.head rest |> Option.bind Int.parse |> Option.with_default 1
+    Platform.stdout_line (run nums threads)
+  | _ -> Platform.stdout_line "usage: main <input> [threads]"
+}

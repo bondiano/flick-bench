@@ -1,0 +1,126 @@
+# One measurement job: every toolchain, one Flick (release or main build), the
+# runner on the given tasks and scales, results uploaded as an artifact.
+name: measure
+
+on:
+  workflow_call:
+    inputs:
+      runner: { type: string, required: true }
+      flick: { type: string, required: true, description: "release or main" }
+      command: { type: string, default: run, description: "check or run" }
+      scale: { type: string, default: check }
+      tasks: { type: string, default: "" }
+      langs: { type: string, default: "" }
+      extra: { type: string, default: "" }
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUNNER_LABEL: ${{ inputs.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-go@v7
+        continue-on-error: true
+        with: { go-version-file: go.mod, cache: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/setup-java@v6
+        continue-on-error: true
+        with: { distribution: temurin, java-version: 21 }
+      # On Windows setup-ocaml puts Cygwin first on PATH, which shadows Git
+      # Bash and MSVC's link.exe for every later step: OCaml is skipped there.
+      - uses: ocaml/setup-ocaml@v3
+        if: runner.os != 'Windows'
+        continue-on-error: true
+        with: { ocaml-compiler: "5.3" }
+      - uses: erlef/setup-beam@v1
+        continue-on-error: true
+        with: { otp-version: "28" }
+      - uses: actions/setup-python@v7
+        continue-on-error: true
+        with: { python-version: "3.13" }
+      - name: Lua 5.4 (Linux)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: sudo apt-get install -y -qq lua5.4
+      - name: Lua 5.4 (macOS)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        # `lua` may already be 5.5; the corpus pins 5.4.
+        run: |
+          if brew install lua@5.4; then
+            echo "$(brew --prefix lua@5.4)/bin" >> "$GITHUB_PATH"
+          else
+            brew install lua
+          fi
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        continue-on-error: true
+      - uses: leafo/gh-actions-lua@v13
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        with: { luaVersion: "5.4" }
+      - name: Pin MSVC's linker for Cargo
+        # After msvc-dev-cmd, rustc takes `link.exe` from PATH, where Git
+        # Bash's coreutils `link` comes first.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $l = (Get-Command link.exe -All | Where-Object { $_.Source -like '*\VC\Tools\MSVC\*' } | Select-Object -First 1).Source
+          if ($l) { "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$l" >> $env:GITHUB_ENV }
+
+      - name: OCaml on PATH
+        # setup-ocaml installs into an opam switch; expose its binaries to the runner.
+        continue-on-error: true
+        run: |
+          if command -v opam >/dev/null; then
+            echo "$(opam var bin)" >> "$GITHUB_PATH"
+          fi
+
+      - run: npm ci --silent
+
+      - name: Flick release
+        if: inputs.flick == 'release'
+        run: scripts/install-flick-release.sh
+      - name: Download the Flick main build
+        if: inputs.flick == 'main'
+        uses: actions/download-artifact@v8
+        with: { name: "flick-main-${{ inputs.runner }}", path: .flick/main }
+      - name: Flick main
+        if: inputs.flick == 'main'
+        run: scripts/use-flick-main.sh
+
+      - name: Build the runner
+        run: cargo build --release -p flick-bench
+      - name: Toolchains
+        run: target/release/flick-bench toolchains
+      - name: Measure
+        run: |
+          args=(--scale "${{ inputs.scale }}")
+          [ -n "${{ inputs.tasks }}" ] && args+=(--task "${{ inputs.tasks }}")
+          [ -n "${{ inputs.langs }}" ] && args+=(--lang "${{ inputs.langs }}")
+          name="${{ inputs.runner }}-${{ inputs.flick }}-${{ inputs.tasks || 'all' }}"
+          echo "RESULT_NAME=${name//,/_}" >> "$GITHUB_ENV"
+          target/release/flick-bench ${{ inputs.command }} "${args[@]}" ${{ inputs.extra }} --out "results/${name//,/_}.json"
+      - name: Summary
+        if: always()
+        run: cat results/*.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: result-${{ env.RESULT_NAME }}
+          path: results/
+          if-no-files-found: ignore

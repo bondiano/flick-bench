@@ -1,0 +1,188 @@
+/// render-keyed-diff, idiomatic: a persistent list of row records, a hash
+/// map from id to old index per diff and a patience-sorting LIS over a
+/// sorted set of pile tops.
+module App.Main exposing (main)
+
+import HashMap
+import HashSet
+import OrderedSet exposing (OrderedSet)
+
+type alias Row = { id : Int; label : String }
+
+/// The random stream and the next id.
+type alias Model = { state : Int; next_id : Int }
+
+type alias Totals = { inserted : Int; removed : Int; updated : Int; moved : Int }
+
+/// What every operation reads and replaces.
+type alias World = { rows : List Row; model : Model; totals : Totals }
+
+adjectives : List String
+let adjectives = [
+  "quick", "silent", "brave", "tiny", "bright", "calm", "eager", "fancy", "gentle", "happy",
+  "jolly", "kind", "lively", "merry", "nimble", "odd", "proud", "quiet", "rapid", "witty",
+]
+
+colours : List String
+let colours = [
+  "red",
+  "amber",
+  "green",
+  "teal",
+  "blue",
+  "indigo",
+  "violet",
+  "white",
+  "black",
+  "grey",
+]
+
+nouns : List String
+let nouns = [
+  "table", "lamp", "river", "cloud", "piano", "garden", "rocket", "pencil", "window", "bridge",
+  "candle", "harbor",
+]
+
+/// The checksum modulus.
+p : Int
+let p = 1000003
+
+/// The next minstd draw below `k`, by Schrage's method so it stays within
+/// 32 bits.
+below : Int -> Model -> (Int, Model)
+let below k model =
+  let s = model.state
+  let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+  let next = if t > 0 then t else t + 2147483647
+  (next % k, { ...model; state = next })
+
+word : List String -> Int -> String
+let word words i = Option.with_default "" (List.get i words)
+
+new_row : Model -> (Model, Row)
+let new_row model =
+  let (a, m1) = below 20 model
+  let (c, m2) = below 10 m1
+  let (n, m3) = below 12 m2
+  let label = word adjectives a ++ " " ++ word colours c ++ " " ++ word nouns n
+  ({ ...m3; next_id = m3.next_id + 1 }, { id = m3.next_id; label = label })
+
+new_rows : Int -> Model -> (Model, List Row)
+let new_rows n model = List.map_accum model (fun m _ -> new_row m) (List.range 0 n)
+
+/// Swaps rows 1 and `len - 2`.
+swap : List Row -> List Row
+let swap rows =
+  let last = List.length rows - 2
+  match (List.get 1 rows, List.get last rows) with
+  | (Some a, Some b) when last >= 2 ->
+    List.map_indexed (if _1 == 1 then b else if _1 == last then a else _2) rows
+  | _ -> rows
+
+/// Inserts a new row at a drawn position.
+insert_row : (List Row, Model) -> Int -> (List Row, Model)
+let insert_row (rows, model) _ =
+  let (i, m1) = below (List.length rows + 1) model
+  let (m2, row) = new_row m1
+  (List.take i rows ++ [row] ++ List.drop i rows, m2)
+
+/// Drops every third id, then inserts ten new rows at drawn positions.
+replace : List Row -> Model -> (List Row, Model)
+let replace rows model =
+  List.fold_left insert_row (List.filter (_.id % 3 != 0) rows, model) (List.range 0 10)
+
+/// Row `i` with `" !!!"` appended to every tenth label.
+update : Int -> Row -> Row
+let update i r = if i % 10 == 0 then ({ ...r; label = r.label ++ " !!!" }) else r
+
+/// Operation `k` of a round with `n` rows.
+apply : Int -> Int -> List Row -> Model -> (List Row, Model)
+let apply n k rows model =
+  match k with
+  | 0 ->
+    let (m, fresh) = new_rows n model
+    (fresh, m)
+  | 1 -> (List.map_indexed update rows, model)
+  | 2 -> (swap rows, model)
+  | 3 ->
+    if List.is_empty rows then
+      (rows, model)
+    else
+      let (i, m) = below (List.length rows) model
+      (List.remove i rows, m)
+  | 4 ->
+    let (m, fresh) = new_rows n model
+    (rows ++ fresh, m)
+  | 5 -> (List.sort_by (fun a b -> compare a.label b.label) rows, model)
+  | 6 -> replace rows model
+  | _ ->
+    let len = List.length rows
+    (if len > 2 * n then List.drop (len - n) rows else rows, model)
+
+/// The pile tops with `v` put on the leftmost pile whose top is not below it.
+place : OrderedSet Int -> Int -> OrderedSet Int
+let place tops v =
+  match OrderedSet.range { minimum = v; maximum = Int.max_value } tops |> Seq.first with
+  | Some top -> OrderedSet.insert v (OrderedSet.remove top tops)
+  | None -> OrderedSet.insert v tops
+
+/// The length of the longest strictly increasing subsequence (patience
+/// sorting: one pile per element of the longest one).
+lis : List Int -> Int
+let lis values = OrderedSet.size (List.fold_left place OrderedSet.empty values)
+
+/// The totals with the changes from `old` to `new` added.
+diff : List Row -> List Row -> Totals -> Totals
+let diff old new totals =
+  let old_index =
+    List.map_indexed (_2.id, _1) old
+    |> List.fold_left (fun m (id, i) -> HashMap.insert id i m) HashMap.empty
+  let new_ids = List.fold_left (HashSet.insert _2.id _1) HashSet.empty new
+  let kept = List.filter_map (fun r -> HashMap.get r.id old_index |> Option.map (_, r)) new
+  let changed (i, r) = Option.map .label (List.get i old) != Some r.label
+  let indices = List.map (fun (i, _) -> i) kept
+  {
+    inserted = totals.inserted + List.length new - List.length kept
+    removed = totals.removed + List.count_by (fun r -> not (HashSet.member r.id new_ids)) old
+    updated = totals.updated + List.count_by changed kept
+    moved = totals.moved + List.length kept - lis indices
+  }
+
+/// The world after operation `k`.
+step : Int -> World -> Int -> World
+let step n world k =
+  let (rows, model) = apply n k world.rows world.model
+  { rows = rows; model = model; totals = diff world.rows rows world.totals }
+
+checksum : List Row -> Int
+let checksum rows =
+  let add h c = (h * 31 + c) % p
+  let row h r =
+    List.range 0 (String.length r.label)
+    |> List.filter_map (String.char_code_at _ r.label)
+    |> List.fold_left add (add h (r.id % p))
+  List.fold_left row 0 rows
+
+/// The answer for `seed n rounds`.
+run : List Int -> String
+let run nums =
+  let assert [seed, n, rounds] = nums as "the input is `seed n rounds`"
+  let start = {
+    rows = []
+    model = { state = seed; next_id = 1 }
+    totals = { inserted = 0; removed = 0; updated = 0; moved = 0 }
+  }
+  let w = List.fold_left (fun w i -> step n w (i % 8)) start (List.range 0 (rounds * 8))
+  let t = w.totals
+  "\{show t.inserted} \{show t.removed} \{show t.updated} \{show t.moved} \{show (checksum w.rows)}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (run (String.split " " (String.trim text) |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

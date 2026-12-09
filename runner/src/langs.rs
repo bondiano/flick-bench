@@ -140,11 +140,7 @@ impl Toolchains {
         );
         put("ocaml", first_line("ocamlopt", &["-version"]));
         let otp = "io:format(\"OTP ~s~n\", [erlang:system_info(otp_release)]), halt().";
-        put(
-            "erlang",
-            first_line("erl", &["-noshell", "-eval", otp])
-                .filter(|_| first_line("erlc", &["-help"]).is_some() || cfg!(windows)),
-        );
+        put("erlang", first_line("erl", &["-noshell", "-eval", otp]));
         let python = ["python3", "python"]
             .into_iter()
             .find(|p| first_line(p, &["--version"]).is_some_and(|v| v.contains("Python 3")));

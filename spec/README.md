@@ -31,7 +31,7 @@ runtimes and compilers rather than algorithms.
 - Nothing may depend on hash-map iteration order (Go randomizes it, Rust seeds
   it per process).
 - Answers are integers. Arithmetic stays within the signed 32-bit range unless
-  a task says otherwise, or is reduced modulo `M = 1000003` as the task states.
+  a task says otherwise, or is reduced modulo `P = 1000003` as the task states.
   Floating point is not used in answers (fused multiply-add differs between
   CPUs); geometry uses fixed point.
 - Random data comes from `minstd` ([prng.md](prng.md)) with the draw order the

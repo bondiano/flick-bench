@@ -9,3 +9,5 @@ fast-same-as-idiomatic = []
 check = { seed = 1, size = 40 }
 bench = { seed = 1, size = 130 }
 bench2 = { seed = 1, size = 180 }
+small = { seed = 1, size = 56 }
+small2 = { seed = 1, size = 66 }

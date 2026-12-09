@@ -64,8 +64,13 @@ own inputs in `inputs/local/<task-id>.txt` (ignored by Git) and run
   compare ratios, not milliseconds (hosted runners change CPU models).
 - **Startup is not subtracted.** Startup differs between a hello-world and a
   real program; scales are chosen so Rust runs for at least ~300 ms.
+- **Scales.** `check` is tiny (correctness on every push). `bench`/`bench2`
+  give Rust at least ~300 ms. `small`/`small2` give Rust ~10–40 ms: the
+  Flick VM is still hundreds of times slower than Rust on some tasks and only
+  finishes there.
 - **ns per instruction.** For the Flick VM interpreter,
-  `(CPU(bench2) - CPU(bench)) / (dispatched(bench2) - dispatched(bench))`.
+  `(CPU(small2) - CPU(small)) / (dispatched(small2) - dispatched(small))`
+  (and the same for `bench`/`bench2`).
   The slope between two scales cancels startup, image loading and std
   initialization. Instructions that call into the runtime (a map insert, a
   sort) count once, so this is "VM plus std", not pure dispatch.
@@ -79,7 +84,8 @@ own inputs in `inputs/local/<task-id>.txt` (ignored by Git) and run
 `bench.yml` measures on GitHub-hosted runners (Linux x64 and arm64, macOS
 arm64, Windows x64), for the latest Flick release and for Flick `main`, and
 commits the JSON to the `results` branch. The dashboard on GitHub Pages
-renders it.
+renders it. OCaml is not measured on Windows: `setup-ocaml` puts Cygwin first
+on `PATH`, which breaks the other toolchains there.
 
 ## License
 

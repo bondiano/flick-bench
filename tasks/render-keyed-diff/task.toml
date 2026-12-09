@@ -9,3 +9,5 @@ fast-same-as-idiomatic = []
 check = { line = "1 100 4" }
 bench = { line = "1 1000 400" }
 bench2 = { line = "1 1000 800" }
+small = { line = "1 1000 40" }
+small2 = { line = "1 1000 80" }

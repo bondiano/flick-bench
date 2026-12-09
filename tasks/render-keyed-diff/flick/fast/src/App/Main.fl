@@ -1,0 +1,238 @@
+/// render-keyed-diff, fast: ids are dense, so the diff keeps its per-id
+/// state (generation stamps and old positions) in mutable cells indexed by
+/// id, preallocated for every id the run creates; an update bumps a row
+/// version instead of comparing labels, and the LIS reuses one buffer of
+/// pile tops with a binary search.
+module App.Main exposing (main)
+
+type alias Row = { id : Int; label : String; version : Int }
+
+/// The random stream and the next id.
+type alias Store = { state : Ref Int; next_id : Ref Int }
+
+/// Per-id cells: `mark` is `generation * 4` plus 1 when the id is in the
+/// old list and 2 when it is in the new one, `old_pos` its old position;
+/// `tops` holds the LIS piles.
+type alias Differ = {
+  mark : List (Ref Int)
+  old_pos : List (Ref Int)
+  tops : List (Ref Int)
+}
+
+type alias Totals = { inserted : Int; removed : Int; updated : Int; moved : Int }
+
+adjectives : List String
+let adjectives = [
+  "quick", "silent", "brave", "tiny", "bright", "calm", "eager", "fancy", "gentle", "happy",
+  "jolly", "kind", "lively", "merry", "nimble", "odd", "proud", "quiet", "rapid", "witty",
+]
+
+colours : List String
+let colours = [
+  "red",
+  "amber",
+  "green",
+  "teal",
+  "blue",
+  "indigo",
+  "violet",
+  "white",
+  "black",
+  "grey",
+]
+
+nouns : List String
+let nouns = [
+  "table", "lamp", "river", "cloud", "piano", "garden", "rocket", "pencil", "window", "bridge",
+  "candle", "harbor",
+]
+
+/// The next minstd draw below `k`, by Schrage's method so it stays within
+/// 32 bits.
+below : Store -> Int ->{} Int
+let below store k =
+  let s = Ref.get store.state
+  let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+  let next = if t > 0 then t else t + 2147483647
+  Ref.set store.state next
+  next % k
+
+word : List String -> Int -> String
+let word words i = Option.with_default "" (List.get i words)
+
+new_row : Store ->{} Row
+let new_row store =
+  let a = below store 20
+  let c = below store 10
+  let n = below store 12
+  let id = Ref.get store.next_id
+  Ref.set store.next_id (id + 1)
+  {
+    id = id
+    label = word adjectives a ++ " " ++ word colours c ++ " " ++ word nouns n
+    version = 0
+  }
+
+new_rows : Store -> Int ->{} List Row
+let new_rows store n = List.map_effect (fun _ -> new_row store) (List.range 0 n)
+
+/// Row `i` with `" !!!"` appended to every tenth label.
+update : Int -> Row -> Row
+let update i r =
+  if i % 10 == 0 then ({ ...r; label = r.label ++ " !!!"; version = r.version + 1 }) else r
+
+/// Swaps rows 1 and `len - 2`.
+swap : List Row -> List Row
+let swap rows =
+  let last = List.length rows - 2
+  match (List.get 1 rows, List.get last rows) with
+  | (Some a, Some b) when last >= 2 ->
+    List.map_indexed (if _1 == 1 then b else if _1 == last then a else _2) rows
+  | _ -> rows
+
+/// Drops every third id, then inserts ten new rows at drawn positions.
+replace : Store -> List Row ->{} List Row
+let replace store rows =
+  let mut out = List.filter (_.id % 3 != 0) rows
+  let mut k = 0
+  while k < 10 do
+    let i = below store (List.length out + 1)
+    out = List.take i out ++ [new_row store] ++ List.drop i out
+    k = k + 1
+  out
+
+/// Operation `k` of a round with `n` rows.
+apply : Store -> Int -> Int -> List Row ->{} List Row
+let apply store n k rows =
+  match k with
+  | 0 -> new_rows store n
+  | 1 -> List.map_indexed update rows
+  | 2 -> swap rows
+  | 3 -> if List.is_empty rows then rows else List.remove (below store (List.length rows)) rows
+  | 4 -> rows ++ new_rows store n
+  | 5 -> List.sort_by (fun a b -> compare a.label b.label) rows
+  | 6 -> replace store rows
+  | _ ->
+    let len = List.length rows
+    if len > 2 * n then List.drop (len - n) rows else rows
+
+/// Marks the ids of `old` with stamp `base + 1` and their positions.
+stamp_old : Differ -> Int -> List Row ->{} Unit
+let stamp_old d base old =
+  let mut i = 0
+  for r <- old do
+    match List.get r.id d.mark with
+    | Some mark -> Ref.set mark (base + 1)
+    | None -> ()
+    match List.get r.id d.old_pos with
+    | Some pos -> Ref.set pos i
+    | None -> ()
+    i = i + 1
+
+/// How many ids of `old` were not marked as in the new list as well.
+removed_of : Differ -> Int -> List Row ->{} Int
+let removed_of d base old =
+  let mut removed = 0
+  for r <- old do
+    match List.get r.id d.mark with
+    | Some mark -> if Ref.get mark != base + 3 then removed = removed + 1
+    | None -> ()
+  removed
+
+/// Puts `pos` on the leftmost of `piles` LIS piles whose top is not below
+/// it: the number of piles after.
+place : Differ -> Int -> Int ->{} Int
+let place d piles pos =
+  let mut lo = 0
+  let mut hi = piles
+  while lo < hi do
+    let mid = (lo + hi) / 2
+    match List.get mid d.tops with
+    | Some top -> if Ref.get top < pos then lo = mid + 1 else hi = mid
+    | None -> hi = mid
+  match List.get lo d.tops with
+  | Some top -> Ref.set top pos
+  | None -> ()
+  if lo == piles then piles + 1 else piles
+
+/// Whether row `r` was updated since it was at `pos` in `old`.
+changed : List Row -> Int -> Row -> Bool
+let changed old pos r =
+  match List.get pos old with
+  | Some o -> o.version != r.version
+  | None -> false
+
+/// The changes from `old` to `new`; `generation` numbers the stamps.
+diff : Differ -> Int -> List Row -> List Row ->{} Totals
+let diff d generation old new =
+  let base = generation * 4
+  stamp_old d base old
+  let mut inserted = 0
+  let mut updated = 0
+  let mut kept = 0
+  let mut piles = 0
+  for r <- new do
+    match List.get r.id d.mark with
+    | Some mark ->
+      if Ref.get mark != base + 1 then {
+        Ref.set mark (base + 2)
+        inserted = inserted + 1
+      } else {
+        Ref.set mark (base + 3)
+        let pos =
+          match List.get r.id d.old_pos with
+          | Some cell -> Ref.get cell
+          | None -> 0
+        if changed old pos r then updated = updated + 1
+        kept = kept + 1
+        piles = place d piles pos
+      }
+    | None -> ()
+  { inserted = inserted; removed = removed_of d base old; updated = updated; moved = kept - piles }
+
+checksum : List Row -> Int
+let checksum rows =
+  let p = 1000003
+  let mut h = 0
+  for r <- rows do
+    h = (h * 31 + r.id % p) % p
+    let mut i = 0
+    while i < String.length r.label do
+      h = (h * 31 + Option.with_default 0 (String.char_code_at i r.label)) % p
+      i = i + 1
+  h
+
+/// The answer for `seed n rounds`.
+run : List Int ->{} String
+let run nums =
+  let assert [seed, n, rounds] = nums as "the input is `seed n rounds`"
+  let store = { state = Ref.make seed; next_id = Ref.make 1 }
+  let cells size = List.map_effect (fun _ -> Ref.make 0) (List.range 0 size)
+  let ids = rounds * (2 * n + 10) + 1
+  let d = { mark = cells ids; old_pos = cells ids; tops = cells (2 * n + 10) }
+  let mut rows = []
+  let mut t = { inserted = 0; removed = 0; updated = 0; moved = 0 }
+  let mut generation = 0
+  while generation < rounds * 8 do
+    let old = rows
+    rows = apply store n (generation % 8) rows
+    generation = generation + 1
+    let c = diff d generation old rows
+    t = {
+      inserted = t.inserted + c.inserted
+      removed = t.removed + c.removed
+      updated = t.updated + c.updated
+      moved = t.moved + c.moved
+    }
+  "\{show t.inserted} \{show t.removed} \{show t.updated} \{show t.moved} \{show (checksum rows)}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (run (String.split " " (String.trim text) |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

@@ -43,13 +43,25 @@ pub struct Report<'a> {
 }
 
 fn cpu_model() -> String {
+    let lscpu = || {
+        let out = Command::new("lscpu").output().ok()?;
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .find(|l| l.trim_start().starts_with("Model name"))
+            .and_then(|l| l.split(':').nth(1))
+            .map(str::to_owned)
+    };
     let text = if cfg!(target_os = "linux") {
-        std::fs::read_to_string("/proc/cpuinfo").ok().and_then(|t| {
-            t.lines()
-                .find(|l| l.starts_with("model name"))
-                .and_then(|l| l.split(':').nth(1))
-                .map(str::to_owned)
-        })
+        // ARM kernels have no `model name` line; lscpu knows the core.
+        std::fs::read_to_string("/proc/cpuinfo")
+            .ok()
+            .and_then(|t| {
+                t.lines()
+                    .find(|l| l.starts_with("model name"))
+                    .and_then(|l| l.split(':').nth(1))
+                    .map(str::to_owned)
+            })
+            .or_else(lscpu)
     } else if cfg!(target_os = "macos") {
         Command::new("sysctl")
             .args(["-n", "machdep.cpu.brand_string"])
@@ -60,6 +72,7 @@ fn cpu_model() -> String {
         std::env::var("PROCESSOR_IDENTIFIER").ok()
     };
     text.map(|t| t.trim().to_owned())
+        .filter(|t| !t.is_empty())
         .unwrap_or_else(|| "unknown".into())
 }
 
@@ -90,7 +103,9 @@ pub fn commit() -> String {
     })
 }
 
-/// ns per instruction for every Flick interpreter row measured at both scales.
+/// ns per instruction for every Flick interpreter row measured at both scales
+/// of a pair (`small`/`small2` or `bench`/`bench2`): the slope cancels startup,
+/// image loading and std initialization.
 pub fn ns_per_instr(rows: &[Row]) -> BTreeMap<String, f64> {
     let dispatches = |r: &Row| {
         r.vm_stats
@@ -101,11 +116,11 @@ pub fn ns_per_instr(rows: &[Row]) -> BTreeMap<String, f64> {
     let mut out = BTreeMap::new();
     for a in rows
         .iter()
-        .filter(|r| r.variant == "vm-interp" && r.scale == "bench")
+        .filter(|r| r.variant == "vm-interp" && matches!(r.scale.as_str(), "small" | "bench"))
     {
         let Some(b) = rows.iter().find(|r| {
             r.variant == a.variant
-                && r.scale == "bench2"
+                && r.scale == format!("{}2", a.scale)
                 && r.task == a.task
                 && r.level == a.level
                 && r.threads == a.threads
@@ -117,7 +132,7 @@ pub fn ns_per_instr(rows: &[Row]) -> BTreeMap<String, f64> {
             && db > da
         {
             out.insert(
-                format!("{}/{}", a.task, a.level),
+                format!("{}/{}@{}", a.task, a.level, a.scale),
                 (cb - ca) * 1e6 / (db - da),
             );
         }
@@ -190,7 +205,7 @@ pub fn markdown(rows: &[Row], ns: &BTreeMap<String, f64>) -> String {
     if !ns.is_empty() {
         let _ = writeln!(
             out,
-            "\n### Flick VM interpreter, ns per instruction (bench → bench2 slope)\n"
+            "\n### Flick VM interpreter, ns per instruction (slope between the two scales of a pair)\n"
         );
         for (k, v) in ns {
             let _ = writeln!(out, "- {k}: {v:.1}");

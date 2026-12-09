@@ -19,7 +19,8 @@ With `M = 2147483647` and `P = 1000003`, chunk `c` (for `c` in
 
 Partial results are combined by adding histograms bucket by bucket and adding
 accumulators modulo `P`. Any assignment of chunks to the `T` workers gives the
-same answer.
+same answer. `T` is at least 1; workers left without a chunk (when `T` exceeds
+`chunks`) contribute empty partials.
 
 ## Answer
 
@@ -34,6 +35,8 @@ merged once at the end.
 
 - `idiomatic/`: the language's usual parallel tool (threads with join, a
   thread pool, goroutines, `Domain`s, processes, `parallel_all`).
-- `fast/`: the same with preallocated per-worker buffers.
+- `fast/`: the same with preallocated per-worker buffers and arithmetic
+  tricks such as the Mersenne reduction for the minstd step and a mask for
+  `mod 1024`.
 - A runtime without parallel execution runs the same program; its speedup is
   reported as measured. Lua runs only with `T = 1`; Python may use processes.

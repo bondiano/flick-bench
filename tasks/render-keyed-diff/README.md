@@ -36,7 +36,7 @@ Each round applies eight operations in order:
 | 2 | swap: if `len(L) >= 4`, swap `L[1]` and `L[len(L) - 2]` |
 | 3 | remove: if `L` is not empty, remove `L[below(len(L))]` |
 | 4 | append: add `n` rows from `new_row()` at the end |
-| 5 | sort: stable sort by label, comparing bytes (labels are ASCII) |
+| 5 | sort: stable sort by label, comparing bytes (labels are ASCII; a locale-aware comparison gives wrong answers) |
 | 6 | replace: drop rows whose `id mod 3 == 0`; then 10 times draw `i = below(len(L) + 1)` and insert `new_row()` at index `i` (position drawn before the row) |
 | 7 | trim: if `len(L) > 2n`, keep only the last `n` rows |
 
@@ -54,9 +54,9 @@ After every operation, compare the list before (`old`) and after (`new`) by id:
 ## Answer
 
 `<inserted> <removed> <updated> <moved> <checksum>`: the four totals over all
-operations of all rounds, and the hash of the final list with `M = 1000003`:
-`h = 0`; for each row in order, `h = (h * 31 + id mod M) mod M`, then for each
-byte `b` of its label, `h = (h * 31 + b) mod M`.
+operations of all rounds, and the hash of the final list with `P = 1000003`:
+`h = 0`; for each row in order, `h = (h * 31 + id mod P) mod P`, then for each
+byte `b` of its label, `h = (h * 31 + b) mod P`.
 
 ## Algorithm class
 

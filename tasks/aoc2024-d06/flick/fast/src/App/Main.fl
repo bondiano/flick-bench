@@ -1,0 +1,106 @@
+/// aoc2024-d06, fast: one mutable cell per grid cell, indexed by
+/// `y * W + x` on the grid with a border of sentinel cells (`W` is the width
+/// plus 2). A cell holds `-2` outside the grid, `-1` for an obstacle and
+/// otherwise `generation * 16 + direction bits`, so a new walk needs no
+/// clearing and no bounds checks.
+module App.Main exposing (main)
+
+/// The cells of the bordered grid, its width and the start.
+type alias Grid = { cells : List (Ref Int); width : Int; start : Int }
+
+/// The initial value of a cell holding code unit `c`, if it is inside.
+initial : Option Int -> Int
+let initial c =
+  match c with
+  | None -> -2
+  | Some 35 -> -1
+  | _ -> 0
+
+/// The index step of direction bit `bit` on a grid of width `width`.
+step_of : Int -> Int -> Int
+let step_of width bit =
+  match bit with
+  | 1 -> -width
+  | 2 -> 1
+  | 4 -> width
+  | _ -> -1
+
+/// The bordered grid of the input text, whose lines all end with `\n`.
+parse : String ->{} Grid
+let parse text =
+  let w = Option.with_default 0 (String.index_of "\n" text)
+  let h = String.length text / (w + 1)
+  let width = w + 2
+  // the code unit at bordered position `i`, if it is inside the grid
+  let at i =
+    let (x, y) = (i % width - 1, i / width - 1)
+    if x < 0 || y < 0 || x >= w || y >= h then None else String.char_code_at (y * (w + 1) + x) text
+  let size = width * (h + 2)
+  {
+    cells = List.map_effect (fun i -> Ref.make (initial (at i))) (List.range 0 size)
+    width = width
+    start = Option.with_default 0 (List.find_index (fun i -> at i == Some 94) (List.range 0 size))
+  }
+
+/// Walks from the start as generation `generation` with an obstacle added
+/// at `extra` (or `-1`): whether the walk leaves the grid. The direction is
+/// its index step and its bit: up `-W` and 1, right `1` and 2, down `W` and
+/// 4, left `-1` and 8.
+leaves : Grid -> Int -> Int ->{} Bool
+let leaves g generation extra =
+  let stamp = generation * 16
+  let spare = Ref.make (-2)
+  let mut i = g.start
+  let mut cell = Option.with_default spare (List.get i g.cells)
+  let mut step = step_of g.width 1
+  let mut bit = 1
+  let mut outcome = 0
+  while outcome == 0 do
+    let v = Ref.get cell
+    let bits = if v >= stamp then v - stamp else 0
+    if bits / bit % 2 == 1 then
+      outcome = 2
+    else {
+      Ref.set cell (stamp + bits + bit)
+      match List.get (i + step) g.cells with
+      | Some ahead ->
+        let a = Ref.get ahead
+        if a == -2 then
+          outcome = 1
+        else if a == -1 || i + step == extra then {
+          bit = if bit == 8 then 1 else bit * 2
+          step = step_of g.width bit
+        } else {
+          i = i + step
+          cell = ahead
+        }
+      | None -> outcome = 1
+    }
+  outcome == 1
+
+/// `<part1> <part2>` for the grid.
+solve : Grid ->{} String
+let solve g =
+  ignore (leaves g 1 (-1))
+  let first = List.map_effect (fun c -> Ref.get c / 16 == 1) g.cells
+  let path =
+    List.range 0 (List.length first) |> List.filter (fun i -> List.get i first == Some true)
+  let mut generation = 1
+  let mut loops = 0
+  for c <- path do
+    if c != g.start then {
+      generation = generation + 1
+      if not (leaves g generation c) then loops = loops + 1
+    }
+  "\{show (List.length path)} \{show loops}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve (parse text))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}
