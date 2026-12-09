@@ -43,13 +43,25 @@ pub struct Report<'a> {
 }
 
 fn cpu_model() -> String {
+    let lscpu = || {
+        let out = Command::new("lscpu").output().ok()?;
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .find(|l| l.trim_start().starts_with("Model name"))
+            .and_then(|l| l.split(':').nth(1))
+            .map(str::to_owned)
+    };
     let text = if cfg!(target_os = "linux") {
-        std::fs::read_to_string("/proc/cpuinfo").ok().and_then(|t| {
-            t.lines()
-                .find(|l| l.starts_with("model name"))
-                .and_then(|l| l.split(':').nth(1))
-                .map(str::to_owned)
-        })
+        // ARM kernels have no `model name` line; lscpu knows the core.
+        std::fs::read_to_string("/proc/cpuinfo")
+            .ok()
+            .and_then(|t| {
+                t.lines()
+                    .find(|l| l.starts_with("model name"))
+                    .and_then(|l| l.split(':').nth(1))
+                    .map(str::to_owned)
+            })
+            .or_else(lscpu)
     } else if cfg!(target_os = "macos") {
         Command::new("sysctl")
             .args(["-n", "machdep.cpu.brand_string"])
@@ -60,6 +72,7 @@ fn cpu_model() -> String {
         std::env::var("PROCESSOR_IDENTIFIER").ok()
     };
     text.map(|t| t.trim().to_owned())
+        .filter(|t| !t.is_empty())
         .unwrap_or_else(|| "unknown".into())
 }
 
