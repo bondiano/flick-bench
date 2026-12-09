@@ -1,0 +1,87 @@
+/// aoc2024-d11, idiomatic: a persistent map from stone value (`Int64`) to
+/// count, rebuilt every blink; digit counts by a division loop.
+///
+/// The map is an `OrderedMap`, not a `HashMap`: on the VM target a `HashMap`
+/// insert or lookup is linear in the map's size (flick-lang#1835).
+module App.Main exposing (main)
+
+import OrderedMap exposing (OrderedMap)
+
+/// Stone value to the number of stones with it, modulo `p`.
+type alias Stones = OrderedMap Int64 Int
+
+p : Int
+let p = 1000003
+
+/// The number of decimal digits of `n`.
+digit_count : Int64 -> Int
+let digit_count n =
+  go : Int64 -> Int -> Int
+  let rec go m d = if m < 10i64 then d else go (m / 10i64) (d + 1)
+  go n 1
+
+/// `10^k`.
+pow10 : Int -> Int64
+let rec pow10 k = if k == 0 then 1i64 else 10i64 * pow10 (k - 1)
+
+/// The stones that `n` becomes after one blink.
+blink_one : Int64 -> List Int64
+let blink_one n =
+  if n == 0i64 then
+    [1i64]
+  else
+    let digits = digit_count n
+    if digits % 2 == 0 then
+      let div = pow10 (digits / 2)
+      [n / div, n % div]
+    else
+      [n * 2024i64]
+
+/// `stones` with `count` more stones of value `n`.
+add : Int -> Stones -> Int64 -> Stones
+let add count stones n =
+  let c = Option.with_default 0 (OrderedMap.get n stones)
+  OrderedMap.insert n ((c + count) % p) stones
+
+blink : Stones -> Stones
+let blink stones =
+  OrderedMap.to_seq stones
+  |> Seq.fold
+    (fun next (n, count) -> List.fold_left (add count) next (blink_one n))
+    OrderedMap.empty
+
+total : Stones -> Int
+let total stones = OrderedMap.to_seq stones |> Seq.fold (fun acc (_, count) -> (acc + count) % p) 0
+
+/// Blinks `i` to `blinks`: `<part1> <part2>`.
+run : Int -> Int -> Int -> Stones -> String
+let rec run i blinks part1 stones =
+  if i > blinks then
+    "\{show part1} \{show (total stones)}"
+  else
+    let next = blink stones
+    run (i + 1) blinks (if i == 25 then total next else part1) next
+
+/// The answer for the input line `K s1 s2 ...`.
+solve : String -> String
+let solve text =
+  match String.split " " (String.trim text) with
+  | [k, ...rest] ->
+    // not `List.filter_map Int64.parse`: a `filter_map` to `Option Int64`
+    // does not compile on the Go target (Flick 0.3.0 and main)
+    let stones =
+      List.map (fun s -> Option.with_default 0i64 (Int64.parse s)) rest
+      |> List.fold_left (add 1) OrderedMap.empty
+    run 1 (Option.with_default 0 (Int.parse k)) 0 stones
+  | _ -> "usage: K s1 s2 ..."
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

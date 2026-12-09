@@ -11,6 +11,10 @@ name = "aoc2024-d09"
 version = "0.0.0"
 
 [[package]]
+name = "aoc2024-d11"
+version = "0.0.0"
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
