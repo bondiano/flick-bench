@@ -3,7 +3,7 @@
 //! ```text
 //! flick-bench gen    [--scale S,...] [--task T,...]
 //! flick-bench build  [--lang L,...]  [--task T,...]
-//! flick-bench run    [--scale S,...] [--lang L,...] [--task T,...] [--threads 1,2,N]
+//! flick-bench run    [--scale S,...] [--lang L,...] [--level idiomatic|fast] [--task T,...] [--threads 1,2,N]
 //!                    [--min-runs 3] [--max-runs 10] [--budget-secs 20] [--timeout-secs 300]
 //!                    [--all-variants] [--out results/local.json]
 //! flick-bench check  [--lang L,...] [--task T,...]   one run per program at `check` scale
@@ -208,6 +208,7 @@ fn real_main() -> Result<ExitCode, String> {
             let opts = run::Options {
                 scales: scales.clone(),
                 langs,
+                levels: list(&args.flags, "level"),
                 min_runs: if one {
                     1
                 } else {

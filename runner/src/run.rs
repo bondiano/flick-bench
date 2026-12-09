@@ -14,6 +14,8 @@ use crate::task::Task;
 pub struct Options {
     pub scales: Vec<String>,
     pub langs: Option<Vec<String>>,
+    /// Only these levels (`idiomatic`, `fast`); all when `None`.
+    pub levels: Option<Vec<String>>,
     pub min_runs: usize,
     pub max_runs: usize,
     /// Stop adding runs to a variant once its runs took this long in total.
@@ -108,6 +110,13 @@ pub fn run_task(
             .langs
             .as_ref()
             .is_some_and(|ls| !ls.iter().any(|l| l == imp.lang))
+        {
+            continue;
+        }
+        if opts
+            .levels
+            .as_ref()
+            .is_some_and(|ls| !ls.iter().any(|l| l == imp.level))
         {
             continue;
         }
