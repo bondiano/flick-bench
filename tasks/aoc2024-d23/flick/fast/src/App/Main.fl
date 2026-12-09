@@ -1,0 +1,221 @@
+/// aoc2024-d23, fast: names as codes `26 * a + b` (0 .. 675) and the
+/// neighbours of each code as a bit set of 22 32-bit words, all in one flat
+/// list. Bron–Kerbosch keeps the bit sets `P` and `X` of every depth in one
+/// preallocated list of mutable words, so a call allocates nothing.
+module App.Main exposing (main)
+
+/// The number of codes.
+codes : Int
+let codes = 676
+
+/// The number of 32-bit words in a bit set over all codes.
+words : Int
+let words = 22
+
+/// Whether code `c` is a name starting with `t` (codes 494 .. 519).
+is_t : Int -> Bool
+let is_t c = c >= 494 && c < 520
+
+/// The slot of a power of two `2^i`: `(2^i * 0x077CB531) >>> 27`, a
+/// different number in `0 .. 31` for every `i` (0x077CB531 is a de Bruijn
+/// sequence).
+slot : Int -> Int
+let slot power = Int.shift_right_unsigned (power * 125613361) 27
+
+/// The bit of each slot.
+positions : List Int
+let positions = List.sort_with (fun i -> slot (Int.shift_left 1 i)) (List.range 0 32)
+
+/// The position of the lowest set bit of a nonzero word.
+lowest : Int -> Int
+let lowest word = Option.with_default 0 (List.get (slot (Int.bit_and word (0 - word))) positions)
+
+/// The number of set bits of a word.
+popcount : Int -> Int
+let popcount word =
+  let mut v = word
+  let mut c = 0
+  while v != 0 do
+    v = Int.bit_and v (v - 1)
+    c = c + 1
+  c
+
+/// Word `i` of a frozen list of words.
+at : List Int -> Int -> Int
+let at xs i = Option.with_default 0 (List.get i xs)
+
+/// The adjacency words (`code * words + k`), the bit sets of every depth
+/// (`P` of depth `d` at `2 * d * words`, `X` right after it), the code chosen
+/// at each depth, the cell that reads outside a list give, and the largest
+/// clique so far.
+type alias Search = {
+  adj : List Int
+  sets : List (Ref Int)
+  chosen : List (Ref Int)
+  spare : Ref Int
+  best : Ref (List Int)
+}
+
+/// The mutable word at `i` of `cells`.
+cell : Search -> List (Ref Int) -> Int -> Ref Int
+let cell s cells i = Option.with_default s.spare (List.get i cells)
+
+/// Word `i` of the bit sets.
+set_word : Search -> Int ->{} Int
+let set_word s i = Ref.get (cell s s.sets i)
+
+/// Whether the `words` words from `base` of the bit sets are all zero.
+is_empty : Search -> Int ->{} Bool
+let is_empty s base =
+  let mut k = 0
+  while k < words && set_word s (base + k) == 0 do k = k + 1
+  k == words
+
+/// The `u` in `P ∪ X` (at `pb` and `xb`) with the most neighbours in `P`.
+pivot_of : Search -> Int -> Int ->{} Int
+let pivot_of s pb xb =
+  let mut pivot = 0
+  let mut most = -1
+  let mut k = 0
+  while k < words do
+    let mut word = Int.bit_or (set_word s (pb + k)) (set_word s (xb + k))
+    while word != 0 do
+      let u = k * 32 + lowest word
+      let mut c = 0
+      let mut j = 0
+      while j < words do
+        c = c + popcount (Int.bit_and (set_word s (pb + j)) (at s.adj (u * words + j)))
+        j = j + 1
+      if c > most then {
+        pivot = u
+        most = c
+      }
+      word = Int.bit_and word (word - 1)
+    k = k + 1
+  pivot
+
+/// Bron–Kerbosch with pivoting at `depth`: `R` is the first `depth` chosen
+/// codes, `P` and `X` the bit sets of that depth. Keeps the largest maximal
+/// clique in `s.best`.
+bron_kerbosch : Search -> Int ->{} Unit
+let rec bron_kerbosch s depth =
+  let pb = 2 * depth * words
+  let xb = pb + words
+  if is_empty s pb then {
+    if is_empty s xb && depth > List.length (Ref.get s.best) then
+      Ref.set s.best (List.map_effect Ref.get (List.take depth s.chosen))
+  } else {
+    let pivot = pivot_of s pb xb
+    let nb = xb + words
+    let mut k = 0
+    while k < words do
+      let mut word = Int.bit_and (set_word s (pb + k)) (Int.bit_not (at s.adj (pivot * words + k)))
+      while word != 0 do
+        let bit = Int.bit_and word (0 - word)
+        let v = k * 32 + lowest word
+        let mut j = 0
+        while j < words do
+          let a = at s.adj (v * words + j)
+          Ref.set (cell s s.sets (nb + j)) (Int.bit_and (set_word s (pb + j)) a)
+          Ref.set (cell s s.sets (nb + words + j)) (Int.bit_and (set_word s (xb + j)) a)
+          j = j + 1
+        Ref.set (cell s s.chosen depth) v
+        bron_kerbosch s (depth + 1)
+        let p = cell s s.sets (pb + k)
+        Ref.set p (Int.bit_and (Ref.get p) (Int.bit_not bit))
+        let x = cell s s.sets (xb + k)
+        Ref.set x (Int.bit_or (Ref.get x) bit)
+        word = Int.bit_and word (word - 1)
+      k = k + 1
+  }
+
+/// The adjacency words of the links, frozen into a list of words.
+///
+/// The frozen list is returned and read through parameters, never in the
+/// function that freezes it: on the Go target (Flick 0.3.0 and main) a
+/// `List.map_effect` result read in the same function is copied by every
+/// `List.get`.
+adjacency : List (Int, Int) ->{} List Int
+let adjacency links =
+  let cells = List.map_effect (fun _ -> Ref.make 0) (List.range 0 (codes * words))
+  let spare = Ref.make 0
+  let add a b =
+    let r = Option.with_default spare (List.get (a * words + b / 32) cells)
+    Ref.set r (Int.bit_or (Ref.get r) (Int.shift_left 1 (b % 32)))
+  for (a, b) <- links do
+    add a b
+    add b a
+  List.map_effect Ref.get cells
+
+/// The number of triangles with a name starting with `t`: for each link
+/// `a < b`, the common neighbours `c > b`.
+triangles : List Int -> List (Int, Int) -> Int
+let triangles adj links =
+  let mut n = 0
+  for (a, b) <- links do
+    let t = is_t a || is_t b
+    let mut k = 0
+    while k < words do
+      let mut word = Int.bit_and (at adj (a * words + k)) (at adj (b * words + k))
+      while word != 0 do
+        let c = k * 32 + lowest word
+        if c > b && (t || is_t c) then n = n + 1
+        word = Int.bit_and word (word - 1)
+      k = k + 1
+  n
+
+/// The number of neighbours of code `c`.
+degree : List Int -> Int -> Int
+let degree adj c =
+  let mut d = 0
+  let mut k = 0
+  while k < words do
+    d = d + popcount (at adj (c * words + k))
+    k = k + 1
+  d
+
+/// Word `k` of the bit set of the codes whose degree is not zero.
+linked_word : List Int -> Int -> Int
+let linked_word degrees k =
+  let mut word = 0
+  let mut b = 0
+  while b < 32 do
+    if at degrees (k * 32 + b) > 0 then word = Int.bit_or word (Int.shift_left 1 b)
+    b = b + 1
+  word
+
+/// `<part1> <K> <H>` for the input bytes, six per line `ab-cd\n`.
+solve : List Int ->{} String
+let solve bytes =
+  let code i j = 26 * (at bytes (6 * i + j) - 97) + at bytes (6 * i + j + 1) - 97
+  let pair i = (Int.min (code i 0) (code i 3), Int.max (code i 0) (code i 3))
+  let links = List.map pair (List.range 0 (List.length bytes / 6))
+  let adj = adjacency links
+  // A clique holds at most the largest degree plus one codes, so the
+  // search goes at most that deep.
+  let degrees = List.map (degree adj) (List.range 0 codes)
+  let most = Option.with_default 0 (List.maximum degrees)
+  let everyone = List.map (linked_word degrees) (List.range 0 words)
+  let s = {
+    adj = adj
+    sets =
+      List.map_effect (fun i -> Ref.make (at everyone i)) (List.range 0 (2 * (most + 2) * words))
+    chosen = List.map_effect (fun _ -> Ref.make 0) (List.range 0 (most + 2))
+    spare = Ref.make 0
+    best = Ref.make []
+  }
+  bron_kerbosch s 0
+  let best = List.sort (Ref.get s.best)
+  let (checksum, _) = List.fold_left (fun (h, i) c -> (h + i * c, i + 1)) (0, 1) best
+  "\{show (triangles adj links)} \{show (List.length best)} \{show checksum}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve (Bytes.from_string text))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}
