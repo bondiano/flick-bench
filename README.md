@@ -52,8 +52,9 @@ own inputs in `inputs/local/<task-id>.txt` (ignored by Git) and run
 - **One process per run.** The runner spawns the final program directly (no
   `cargo run`, `go run` or `flick run` wrappers) and reads its own resource
   usage with `wait4`: user + system CPU time and peak RSS of that child only.
-  On Windows it uses `GetProcessTimes`, whose ticks are coarse; those rows are
-  marked `cpu_coarse`.
+  On Windows it uses `GetProcessTimes`, whose 15.6 ms ticks are too coarse
+  for short runs; those samples are marked `cpu_coarse` and their rows use
+  minimum wall time as the headline instead.
 - **Headline number.** Minimum CPU time for single-threaded tasks, minimum
   wall time for multi-threaded ones (JIT and GC threads count). BEAM runs with
   busy-waiting disabled (`+sbwt none +sbwtdcpu none +sbwtdio none`).
