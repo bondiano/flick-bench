@@ -1,0 +1,8 @@
+[workspace]
+resolver = "3"
+members = ["runner", "tasks/*/rust"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+license = "MIT"

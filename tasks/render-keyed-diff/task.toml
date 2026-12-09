@@ -1,0 +1,11 @@
+id = "render-keyed-diff"
+class = "render"
+title = "Keyed list reconciliation"
+source = "https://github.com/krausest/js-framework-benchmark"
+generator = "line"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { line = "1 100 4" }
+bench = { line = "1 1000 400" }
+bench2 = { line = "1 1000 800" }

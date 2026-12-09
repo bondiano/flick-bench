@@ -1,0 +1,11 @@
+id = "aoc2024-d06"
+class = "aoc"
+title = "Guard walk"
+source = "https://adventofcode.com/2024/day/6"
+generator = "guard-grid"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { seed = 1, size = 40 }
+bench = { seed = 1, size = 130 }
+bench2 = { seed = 1, size = 180 }

@@ -1,0 +1,13 @@
+[package]
+name = "mt-histogram"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mt-histogram-idiomatic"
+path = "idiomatic.rs"
+
+[[bin]]
+name = "mt-histogram-fast"
+path = "fast.rs"

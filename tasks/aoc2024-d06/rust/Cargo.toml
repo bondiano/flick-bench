@@ -1,0 +1,13 @@
+[package]
+name = "aoc2024-d06"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "aoc2024-d06-idiomatic"
+path = "idiomatic.rs"
+
+[[bin]]
+name = "aoc2024-d06-fast"
+path = "fast.rs"

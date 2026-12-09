@@ -1,0 +1,9 @@
+/target/
+/build/
+/inputs/gen/
+/inputs/local/*
+!/inputs/local/README.md
+/results/
+/node_modules/
+dist/
+*.fvm

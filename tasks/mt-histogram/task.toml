@@ -1,0 +1,11 @@
+id = "mt-histogram"
+class = "mt"
+title = "Chunked map-reduce histogram"
+source = ""
+generator = "line"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { line = "1 8 20000" }
+bench = { line = "1 64 2000000" }
+bench2 = { line = "1 64 4000000" }
