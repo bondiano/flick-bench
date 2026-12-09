@@ -1,0 +1,97 @@
+/// dist-gossip, idiomatic: each node's knowledge is a persistent set of
+/// rumor ids in a list; a round's deliveries collect in a persistent map
+/// from node to set and are merged once the round's sends are done.
+///
+/// The sets and the map are `OrderedSet`/`OrderedMap`, not `HashSet`/
+/// `HashMap`: on the VM target of Flick 0.3.0 a hash insert or lookup is
+/// linear in the size (flick-lang#1835).
+module App.Main exposing (main)
+
+import OrderedMap exposing (OrderedMap)
+import OrderedSet exposing (OrderedSet)
+
+/// A set of rumor ids.
+type alias Rumors = OrderedSet Int
+
+type alias Sim = { nodes : Int; fanout : Int; rumors : Int }
+
+/// A round's sends so far: the minstd state, the message count and the
+/// deliveries by node.
+type alias Sends = { state : Int; messages : Int; incoming : OrderedMap Int Rumors }
+
+/// The next minstd state, by Schrage's method so it stays within 32 bits.
+next : Int -> Int
+let next s =
+  let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+  if t > 0 then t else t + 2147483647
+
+/// `a` with every rumor of `b`.
+union : Rumors -> Rumors -> Rumors
+let union a b = Seq.fold (OrderedSet.insert _2 _1) a (OrderedSet.to_seq b)
+
+/// Sends `m` to `k` more drawn peers.
+send : Sim -> Rumors -> Int -> Sends -> Sends
+let rec send sim m k acc =
+  if k == 0 then
+    acc
+  else
+    let after_peer = next acc.state
+    let after_loss = next after_peer
+    let j = after_peer % sim.nodes
+    let lost = after_loss % 16 == 0
+    let incoming =
+      if lost then
+        acc.incoming
+      else
+        let got =
+          match OrderedMap.get j acc.incoming with
+          | Some earlier -> union earlier m
+          | None -> m
+        OrderedMap.insert j got acc.incoming
+    send sim m (k - 1) { state = after_loss; messages = acc.messages + 1; incoming = incoming }
+
+/// Plays rounds from `t` until every node knows every rumor:
+/// `(rounds, messages)`.
+play : Sim -> Int -> List Rumors -> Int -> Int -> (Int, Int)
+let rec play sim t known state messages =
+  let injected =
+    if t < sim.rumors then
+      List.modify (t * 7919 % sim.nodes) (OrderedSet.insert t) known |> Option.with_default known
+    else
+      known
+  let sends =
+    List.fold_left
+      (if OrderedSet.size _2 == 0 then _1 else send sim _2 sim.fanout _1)
+      { state = state; messages = messages; incoming = OrderedMap.empty }
+      injected
+  let delivered =
+    List.map_indexed
+      (fun i set ->
+        match OrderedMap.get i sends.incoming with
+        | Some got -> union set got
+        | None -> set
+      )
+      injected
+  if t >= sim.rumors - 1 && List.all (fun set -> OrderedSet.size set == sim.rumors) delivered then
+    (t + 1, sends.messages)
+  else
+    play sim (t + 1) delivered sends.state sends.messages
+
+/// `<rounds> <messages>` for `seed nodes fanout rumors`.
+run : List Int -> String
+let run nums =
+  let assert [seed, nodes, fanout, rumors] = nums as "the input is `seed nodes fanout rumors`"
+  let sim = { nodes = nodes; fanout = fanout; rumors = rumors }
+  let (rounds, messages) = play sim 0 (List.repeat nodes OrderedSet.empty) seed 0
+  "\{show rounds} \{show messages}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (run (String.split " " (String.trim text) |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}
