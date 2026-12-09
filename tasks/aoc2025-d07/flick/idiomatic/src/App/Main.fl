@@ -6,8 +6,9 @@
 /// is a list of splitter flags made from the input's bytes, not
 /// `String.lines` and `String.char_at`: on the VM every string index copies
 /// the whole string, which makes both linear per call and `String.lines`
-/// quadratic. The flags are mapped once because on Go a `List.get` on the
-/// list `Bytes.from_string` returns converts the whole list on every call.
+/// quadratic (flick-lang#1851). The flags are mapped once because on Go a
+/// `List.get` on the list `Bytes.from_string` returns converts the whole list
+/// on every call (flick-lang#1852).
 module App.Main exposing (main)
 
 import Bytes

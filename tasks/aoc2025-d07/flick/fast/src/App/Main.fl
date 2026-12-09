@@ -4,8 +4,9 @@
 /// a column without a beam. Whether cell `x` of row `y` is a splitter is
 /// element `y * (W + 1) + x` of a list of flags made from the input's bytes
 /// (`Bytes.from_string`): on the VM, `String.char_code_at` copies the whole
-/// string on every call, and on Go a `List.get` on the list that
-/// `Bytes.from_string` returns converts the whole list on every call.
+/// string on every call (flick-lang#1851), and on Go a `List.get` on the list
+/// that `Bytes.from_string` returns converts the whole list on every call
+/// (flick-lang#1852).
 module App.Main exposing (main)
 
 import Bytes

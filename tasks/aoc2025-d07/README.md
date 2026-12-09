@@ -46,7 +46,10 @@ memo, changes the algorithm and is not allowed.
   Both Flick levels map the input's bytes (`Bytes.from_string`) once to a
   list of splitter flags instead of using `String.lines` or
   `String.char_code_at`, because on its VM every string index copies the
-  whole string.
+  whole string ([flick-lang#1851](https://github.com/bondiano/flick-lang/issues/1851)),
+  and they map it once because on Go a `List.get` on the list that
+  `Bytes.from_string` returns converts the whole list on every call
+  ([flick-lang#1852](https://github.com/bondiano/flick-lang/issues/1852)).
 - `fast/`: two flat integer arrays of length `W` (this row's counts and the
   next row's), swapped after each row and cleared while they are read. A
   count is kept in `1..=P` (`P` standing for 0) so that `0` marks a column
