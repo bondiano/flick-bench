@@ -279,9 +279,15 @@ fn real_main() -> Result<ExitCode, String> {
             let md = report::markdown(&rows, &ns);
             fs::write(out.with_extension("md"), &md).map_err(|e| e.to_string())?;
             println!("{md}");
+            // A slow implementation timing out at a bench scale is a result, not
+            // an error; at the check scale every program must finish.
             let bad = rows
                 .iter()
-                .filter(|r| matches!(r.status.as_str(), "wrong" | "failed" | "timeout"))
+                .filter(|r| match r.status.as_str() {
+                    "wrong" | "failed" => true,
+                    "timeout" => one,
+                    _ => false,
+                })
                 .count();
             if bad > 0 {
                 eprintln!("{bad} program(s) wrong, failed or timed out");
