@@ -1,0 +1,84 @@
+{
+ "runs": [
+  {
+   "file": "ubuntu-latest/2026-12-09-flick-0.3.0-flick-vm-0.3.0-release-v0.3.0-48305814089.json",
+   "runner": "ubuntu-latest",
+   "flick": "flick 0.3.0 / flick-vm 0.3.0 (release v0.3.0)",
+   "date": "2026-12-09",
+   "unix_time": 1796835058,
+   "commit": "0dbfcd6cb76b7f980c4611c72d0be804bbd51267",
+   "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+   "cores": 4
+  },
+  {
+   "file": "ubuntu-24.04-arm/2026-12-09-flick-0.3.0-flick-vm-0.3.0-release-v0.3.0-48305814089.json",
+   "runner": "ubuntu-24.04-arm",
+   "flick": "flick 0.3.0 / flick-vm 0.3.0 (release v0.3.0)",
+   "date": "2026-12-09",
+   "unix_time": 1796835314,
+   "commit": "0dbfcd6cb76b7f980c4611c72d0be804bbd51267",
+   "cpu": "Neoverse-V3",
+   "cores": 4
+  },
+  {
+   "file": "ubuntu-latest/2026-12-09-flick-0.3.0-flick-vm-0.3.0-main-efa4db63-48305814089.json",
+   "runner": "ubuntu-latest",
+   "flick": "flick 0.3.0 / flick-vm 0.3.0 (main efa4db63)",
+   "date": "2026-12-09",
+   "unix_time": 1796836673,
+   "commit": "0dbfcd6cb76b7f980c4611c72d0be804bbd51267",
+   "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+   "cores": 4
+  },
+  {
+   "file": "macos-latest/2026-12-09-flick-0.3.0-flick-vm-0.3.0-release-v0.3.0-48305814089.json",
+   "runner": "macos-latest",
+   "flick": "flick 0.3.0 / flick-vm 0.3.0 (release v0.3.0)",
+   "date": "2026-12-09",
+   "unix_time": 1796836905,
+   "commit": "0dbfcd6cb76b7f980c4611c72d0be804bbd51267",
+   "cpu": "Apple M1 (Virtual)",
+   "cores": 3
+  },
+  {
+   "file": "ubuntu-24.04-arm/2026-12-09-flick-0.3.0-flick-vm-0.3.0-main-efa4db63-48305814089.json",
+   "runner": "ubuntu-24.04-arm",
+   "flick": "flick 0.3.0 / flick-vm 0.3.0 (main efa4db63)",
+   "date": "2026-12-09",
+   "unix_time": 1796837675,
+   "commit": "0dbfcd6cb76b7f980c4611c72d0be804bbd51267",
+   "cpu": "Neoverse-N2",
+   "cores": 4
+  },
+  {
+   "file": "windows-latest/2026-12-09-flick-0.3.0-flick-vm-0.3.0-release-v0.3.0-48305814089.json",
+   "runner": "windows-latest",
+   "flick": "flick 0.3.0 / flick-vm 0.3.0 (release v0.3.0)",
+   "date": "2026-12-09",
+   "unix_time": 1796842169,
+   "commit": "0dbfcd6cb76b7f980c4611c72d0be804bbd51267",
+   "cpu": "AMD64 Family 25 Model 17 Stepping 1, AuthenticAMD",
+   "cores": 4
+  },
+  {
+   "file": "macos-latest/2026-12-09-flick-0.3.0-flick-vm-0.3.0-main-efa4db63-48305814089.json",
+   "runner": "macos-latest",
+   "flick": "flick 0.3.0 / flick-vm 0.3.0 (main efa4db63)",
+   "date": "2026-12-09",
+   "unix_time": 1796842900,
+   "commit": "0dbfcd6cb76b7f980c4611c72d0be804bbd51267",
+   "cpu": "Apple M2 Pro (Virtual)",
+   "cores": 5
+  },
+  {
+   "file": "windows-latest/2026-12-09-flick-0.3.0-flick-vm-0.3.0-main-efa4db63-48305814089.json",
+   "runner": "windows-latest",
+   "flick": "flick 0.3.0 / flick-vm 0.3.0 (main efa4db63)",
+   "date": "2026-12-09",
+   "unix_time": 1796844823,
+   "commit": "0dbfcd6cb76b7f980c4611c72d0be804bbd51267",
+   "cpu": "Intel64 Family 6 Model 106 Stepping 6, GenuineIntel",
+   "cores": 4
+  }
+ ]
+}
