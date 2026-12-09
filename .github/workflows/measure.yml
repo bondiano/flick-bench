@@ -73,6 +73,14 @@ jobs:
         if: runner.os == 'Windows'
         continue-on-error: true
         with: { luaVersion: "5.4" }
+      - name: Pin MSVC's linker for Cargo
+        # After msvc-dev-cmd, rustc takes `link.exe` from PATH, where Git
+        # Bash's coreutils `link` comes first.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $l = (Get-Command link.exe -All | Where-Object { $_.Source -like '*\VC\Tools\MSVC\*' } | Select-Object -First 1).Source
+          if ($l) { "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$l" >> $env:GITHUB_ENV }
 
       - name: OCaml on PATH
         # setup-ocaml installs into an opam switch; expose its binaries to the runner.
