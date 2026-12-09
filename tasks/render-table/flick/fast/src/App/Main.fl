@@ -1,0 +1,187 @@
+/// render-table, fast: rows in flat column lists; one pass per query keeps
+/// the best `k` rows in a bounded max-heap of mutable cells (the worst on
+/// top), adds into 16 per-category accumulator cells, and pops the heap
+/// into page order at the end.
+module App.Main exposing (main)
+
+/// The rows by column. `cost` holds each sort column turned into a cost,
+/// smaller first: descending price, descending qty, ascending day.
+type alias Table = {
+  category : List Int
+  price : List Int
+  qty : List Int
+  day : List Int
+  cost : List (List Int)
+}
+
+/// The heap entries by column: an entry is a cost and a row id.
+type alias Heap = { cost : List (Ref Int); id : List (Ref Int) }
+
+/// The modulus of the results.
+p : Int
+let p = 1000003
+
+/// `2^c` for each category `c`.
+powers : List Int
+let powers = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768]
+
+/// The next minstd draw below `k`, by Schrage's method so it stays within
+/// 32 bits.
+below : Ref Int -> Int ->{} Int
+let below state k =
+  let s = Ref.get state
+  let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+  let next = if t > 0 then t else t + 2147483647
+  Ref.set state next
+  next % k
+
+at : List Int -> Int -> Int
+let at xs i = Option.with_default 0 (List.get i xs)
+
+cell : List (Ref Int) -> Int ->{} Int
+let cell cells i =
+  match List.get i cells with
+  | Some c -> Ref.get c
+  | None -> 0
+
+put : List (Ref Int) -> Int -> Int ->{} Unit
+let put cells i v =
+  match List.get i cells with
+  | Some c -> Ref.set c v
+  | None -> ()
+
+/// Whether heap entry `i` sorts after entry `j`: a higher cost, or the same
+/// cost and a higher id.
+worse : Heap -> Int -> Int ->{} Bool
+let worse h i j =
+  let (ci, cj) = (cell h.cost i, cell h.cost j)
+  ci > cj || ci == cj && cell h.id i > cell h.id j
+
+swap : Heap -> Int -> Int ->{} Unit
+let swap h i j =
+  let (ci, ii) = (cell h.cost i, cell h.id i)
+  put h.cost i (cell h.cost j)
+  put h.id i (cell h.id j)
+  put h.cost j ci
+  put h.id j ii
+
+/// Moves entry `start` up while it is worse than its parent.
+sift_up : Heap -> Int ->{} Unit
+let sift_up h start =
+  let mut i = start
+  while i > 0 && worse h i ((i - 1) / 2) do
+    swap h i ((i - 1) / 2)
+    i = (i - 1) / 2
+
+/// Moves entry `start` of a heap of `size` entries down while a child is
+/// worse than it.
+sift_down : Heap -> Int -> Int ->{} Unit
+let sift_down h size start =
+  let mut i = start
+  let mut settled = false
+  while not settled do
+    let l = 2 * i + 1
+    let child = if l + 1 < size && worse h (l + 1) l then l + 1 else l
+    if child < size && worse h child i then {
+      swap h i child
+      i = child
+    } else
+      settled = true
+
+/// The digest of the page held in a heap of `size` entries: the worst
+/// entry is popped into the last position until the heap is empty.
+digest : Heap -> Int ->{} Int
+let digest h size =
+  let mut s = size
+  let mut d = 0
+  while s > 0 do
+    s = s - 1
+    d = (d + (s + 1) * (cell h.id 0 + 1)) % p
+    put h.cost 0 (cell h.cost s)
+    put h.id 0 (cell h.id s)
+    sift_down h s 0
+  d
+
+/// `(digest, agg)` of the next query drawn from `state`.
+query : Table -> Heap -> List (Ref Int) -> Ref Int ->{} (Int, Int)
+let query t h acc state =
+  let mask = 1 + below state 65535
+  let lo = below state 365
+  let hi = lo + below state (365 - lo)
+  let k = 1 + below state 50
+  let cost = Option.with_default [] (List.get (below state 3) t.cost)
+  // bit `c` of the mask, without the bit operations that cost a call on the VM (#1854)
+  let bits = List.map (mask / _ % 2) powers
+  for a <- acc do Ref.set a 0
+  let mut size = 0
+  let mut i = 0
+  // the day test first: each `List.get` allocates on the VM, and most rows fail it
+  for c <- t.category do
+    let d = at t.day i
+    if d >= lo && d <= hi && at bits c == 1 then {
+      put acc c ((cell acc c + at t.price i * at t.qty i) % p)
+      let x = at cost i
+      if size < k then {
+        put h.cost size x
+        put h.id size i
+        sift_up h size
+        size = size + 1
+      } else if x < cell h.cost 0 then {
+        // row `i` has a higher id than every entry, so a lower cost alone
+        // makes it better than the worst one
+        put h.cost 0 x
+        put h.id 0 i
+        sift_down h size 0
+      }
+    }
+    i = i + 1
+  let mut agg = 0
+  let mut c = 0
+  for a <- acc do
+    c = c + 1
+    agg = (agg + c * Ref.get a) % p
+  (digest h size, agg)
+
+/// The answer for `seed rows queries`.
+run : List Int ->{} String
+let run nums =
+  let assert [seed, n, queries] = nums as "the input is `seed rows queries`"
+  let state = Ref.make seed
+  let columns =
+    List.map_effect
+      (fun _ -> [below state 16, 1 + below state 100000, below state 100, below state 365])
+      (List.range 0 n)
+  let column j = List.map (at _ j) columns
+  let price = column 1
+  let qty = column 2
+  let day = column 3
+  let t = {
+    category = column 0
+    price = price
+    qty = qty
+    day = day
+    cost = [List.map (100000 -) price, List.map (99 -) qty, day]
+  }
+  let cells size = List.map_effect (fun _ -> Ref.make 0) (List.range 0 size)
+  let h = { cost = cells 50; id = cells 50 }
+  let acc = cells 16
+  let mut a = 0
+  let mut b = 0
+  let mut q = 0
+  while q < queries do
+    let (d, g) = query t h acc state
+    a = (a + d) % p
+    b = (b + g) % p
+    q = q + 1
+  "\{show a} \{show b}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (run (String.split " " (String.trim text) |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

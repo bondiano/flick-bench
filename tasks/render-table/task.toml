@@ -1,0 +1,13 @@
+id = "render-table"
+class = "render"
+title = "Table query: filter, sort, page, aggregate"
+source = ""
+generator = "line"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { line = "1 1000 30" }
+bench = { line = "1 100000 300" }
+bench2 = { line = "1 200000 300" }
+small = { line = "1 10000 50" }
+small2 = { line = "1 10000 100" }

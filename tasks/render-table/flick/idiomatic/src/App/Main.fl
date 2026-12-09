@@ -1,0 +1,96 @@
+/// render-table, idiomatic: a list of row records; per query the library
+/// filter, a full sort of the selected rows with a comparator, the first
+/// `k`, and a group-by of the selected rows into a map from category to its
+/// sum.
+module App.Main exposing (main)
+
+import OrderedMap exposing (OrderedMap)
+
+type alias Row = { id : Int; category : Int; price : Int; qty : Int; day : Int }
+
+type alias Query = { mask : Int; lo : Int; hi : Int; k : Int; key : Int }
+
+/// The modulus of the results.
+p : Int
+let p = 1000003
+
+/// The next minstd draw below `k` and the new state, by Schrage's method so
+/// it stays within 32 bits.
+below : Int -> Int -> (Int, Int)
+let below k s =
+  let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+  let next = if t > 0 then t else t + 2147483647
+  (next % k, next)
+
+new_row : Int -> Int -> (Int, Row)
+let new_row s id =
+  let (category, s1) = below 16 s
+  let (price, s2) = below 100000 s1
+  let (qty, s3) = below 100 s2
+  let (day, s4) = below 365 s3
+  (s4, { id = id; category = category; price = 1 + price; qty = qty; day = day })
+
+new_query : Int -> (Int, Query)
+let new_query s =
+  let (mask, s1) = below 65535 s
+  let (lo, s2) = below 365 s1
+  let (span, s3) = below (365 - lo) s2
+  let (k, s4) = below 50 s3
+  let (key, s5) = below 3 s4
+  (s5, { mask = 1 + mask; lo = lo; hi = lo + span; k = 1 + k; key = key })
+
+selects : Query -> Row -> Bool
+let selects q r =
+  Int.bit_and (Int.shift_right q.mask r.category) 1 == 1 && r.day >= q.lo && r.day <= q.hi
+
+/// The order of sort column `key`, ties by ascending id.
+order : Int -> Row -> Row -> Ordering
+let order key a b =
+  let primary =
+    match key with
+    | 0 -> compare b.price a.price
+    | 1 -> compare b.qty a.qty
+    | _ -> compare a.day b.day
+  if primary == EQ then compare a.id b.id else primary
+
+/// The sums by category with row `r` added, modulo `p`.
+// OrderedMap rather than HashMap: HashMap is linear in its size on the VM (#1835)
+add : OrderedMap Int Int -> Row -> OrderedMap Int Int
+let add sums r =
+  let s = Option.with_default 0 (OrderedMap.get r.category sums)
+  OrderedMap.insert r.category ((s + r.price * r.qty) % p) sums
+
+/// `(digest, agg)` of query `q`.
+answer : List Row -> Query -> (Int, Int)
+let answer rows q =
+  let selected = List.filter (selects q) rows
+  let page = List.take q.k (List.sort_by (order q.key) selected)
+  let digest =
+    List.map_indexed (fun j r -> (j + 1) * (r.id + 1) % p) page
+    |> List.fold_left (fun d x -> (d + x) % p) 0
+  let sums = List.fold_left add OrderedMap.empty selected
+  let agg = OrderedMap.to_seq sums |> Seq.fold (fun a (c, s) -> (a + (c + 1) * s) % p) 0
+  (digest, agg)
+
+/// The answer for `seed rows queries`.
+run : List Int -> String
+let run nums =
+  let assert [seed, n, queries] = nums as "the input is `seed rows queries`"
+  let (state, rows) = List.map_accum seed new_row (List.range 0 n)
+  let step (s, a, b) _ =
+    let (next, q) = new_query s
+    let (digest, agg) = answer rows q
+    (next, (a + digest) % p, (b + agg) % p)
+  let (_, a, b) = List.fold_left step (state, 0, 0) (List.range 0 queries)
+  "\{show a} \{show b}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (run (String.split " " (String.trim text) |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

@@ -1,0 +1,13 @@
+[package]
+name = "render-table"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "render-table-idiomatic"
+path = "idiomatic.rs"
+
+[[bin]]
+name = "render-table-fast"
+path = "fast.rs"
