@@ -1,0 +1,13 @@
+id = "aoc2024-d23"
+class = "aoc"
+title = "LAN party"
+source = "https://adventofcode.com/2024/day/23"
+generator = "lan"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { seed = 1, nodes = 60, degree = 6, clique = 6 }
+bench = { seed = 1, nodes = 520, degree = 13, clique = 13 }
+bench2 = { seed = 1, nodes = 676, degree = 18, clique = 18 }
+small = { seed = 1, nodes = 200, degree = 10, clique = 10 }
+small2 = { seed = 1, nodes = 340, degree = 10, clique = 10 }

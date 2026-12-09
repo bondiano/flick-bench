@@ -1,0 +1,13 @@
+id = "aoc2025-d11"
+class = "aoc"
+title = "Device paths"
+source = "https://adventofcode.com/2025/day/11"
+generator = "dag"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { seed = 1, layers = 12, width = 10, degree = 3 }
+bench = { seed = 1, layers = 24, width = 24, degree = 3 }
+bench2 = { seed = 1, layers = 24, width = 48, degree = 3 }
+small = { seed = 1, layers = 16, width = 16, degree = 3 }
+small2 = { seed = 1, layers = 22, width = 22, degree = 3 }

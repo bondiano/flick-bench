@@ -1,0 +1,92 @@
+/// aoc2025-d04, fast: the input bytes as one list of mutable cells indexed
+/// like the text, `y * (W + 1) + x`. The newline column and reads outside
+/// the list (which give a spare empty cell) act as the border, so neighbours
+/// need no bounds checks. A cell holds `-1` when it is empty (or its roll is
+/// removed) and otherwise the number of neighbouring rolls, so one read
+/// tells whether a neighbour is a roll and what its count is. The worklist
+/// is a stack type of its own: there is no mutable array to preallocate,
+/// and pushing onto a `List` copies it.
+module App.Main exposing (main)
+
+/// The cells, the stride `W + 1` and the empty cell that reads outside the
+/// list give.
+type alias Grid = { cells : List (Ref Int); stride : Int; spare : Ref Int }
+
+/// Rolls still to remove, the most recent first.
+type Stack = Empty | Push Int Stack
+
+/// The mutable cell at `i`.
+cell : Grid -> Int -> Ref Int
+let cell g i = Option.with_default g.spare (List.get i g.cells)
+
+/// 1 when cell `i` holds a roll.
+roll : Grid -> Int ->{} Int
+let roll g i = if Ref.get (cell g i) >= 0 then 1 else 0
+
+/// The number of rolls around cell `i`.
+around : Grid -> Int ->{} Int
+let around g i =
+  let n = i - g.stride
+  let s = i + g.stride
+  roll g (n - 1) + roll g n + roll g (n + 1) + roll g (i - 1) + roll g (i + 1)
+    + roll g (s - 1) + roll g s + roll g (s + 1)
+
+/// Lowers the count of the roll at `j`, if there is one: the stack with `j`
+/// pushed when its count drops below 4.
+lower : Grid -> Int -> Stack ->{} Stack
+let lower g j stack =
+  let r = cell g j
+  let v = Ref.get r
+  if v >= 0 then {
+    Ref.set r (v - 1)
+    if v == 4 then Push j stack else stack
+  } else
+    stack
+
+/// Removes the rolls on the stack and those that become accessible: how
+/// many were removed, added to `removed`.
+drain : Grid -> Stack -> Int ->{} Int
+let rec drain g stack removed =
+  match stack with
+  | Empty -> removed
+  | Push i rest ->
+    Ref.set (cell g i) (-1)
+    let n = i - g.stride
+    let s = i + g.stride
+    let next =
+      lower g (s + 1) (lower g s (lower g (s - 1) (lower g (i + 1)
+        (lower g (i - 1) (lower g (n + 1) (lower g n (lower g (n - 1) rest)))))))
+    drain g next (removed + 1)
+
+/// `<part1> <part2>` for the input text, whose lines all end with `\n`.
+solve : String ->{} String
+let solve text =
+  let g = {
+    cells = List.map_effect (fun b -> Ref.make (if b == 64 then 0 else -1)) (Bytes.from_string text)
+    stride = Option.with_default 0 (String.index_of "\n" text) + 1
+    spare = Ref.make (-1)
+  }
+  let mut stack = Empty
+  let mut accessible = 0
+  for i <- List.range 0 (List.length g.cells) do
+    let r = cell g i
+    if Ref.get r >= 0 then {
+      let c = around g i
+      Ref.set r c
+      if c < 4 then {
+        stack = Push i stack
+        accessible = accessible + 1
+      }
+    }
+  "\{show accessible} \{show (drain g stack 0)}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

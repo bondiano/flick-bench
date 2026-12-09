@@ -1,0 +1,106 @@
+/// aoc2025-d08, idiomatic: boxes as records, pairs as (distance, i, j)
+/// tuples sorted by `List.sort`, and a persistent union-find (path
+/// compression and union by size) in two maps.
+///
+/// The maps are `OrderedMap`s, not `HashMap`s: on the VM a `HashMap` insert
+/// or lookup is linear in the map's size (flick-lang#1835).
+module App.Main exposing (main)
+
+import Int64
+import OrderedMap exposing (OrderedMap)
+
+type alias Point = { x : Int; y : Int; z : Int }
+
+/// The squared distance of boxes `i < j`, then `i` and `j`.
+type alias Pair = (Int64, Int, Int)
+
+/// The parent and the circuit size of every box that has them (a box
+/// missing from `parent` is a root; one missing from `size` has size 1),
+/// and the number of circuits.
+type alias Circuits = { parent : OrderedMap Int Int; size : OrderedMap Int Int; count : Int }
+
+/// The box on a line `x,y,z`.
+parse_point : String -> Point
+let parse_point line =
+  match List.map (fun s -> Option.with_default 0 (Int.parse s)) (String.split "," line) with
+  | [x, y, z] -> { x = x; y = y; z = z }
+  | _ -> { x = 0; y = 0; z = 0 }
+
+/// The squared straight-line distance of two boxes.
+distance : Point -> Point -> Int64
+let distance a b =
+  let sq d = Int64.from_int d * Int64.from_int d
+  sq (a.x - b.x) + sq (a.y - b.y) + sq (a.z - b.z)
+
+/// The root of box `i` and the parents with `i`'s path compressed.
+find : Int -> OrderedMap Int Int -> (Int, OrderedMap Int Int)
+let rec find i parent =
+  match OrderedMap.get i parent with
+  | None -> (i, parent)
+  | Some p ->
+    let (root, compressed) = find p parent
+    (root, if root == p then compressed else OrderedMap.insert i root compressed)
+
+/// The size of the circuit with root `r`.
+size_of : Int -> Circuits -> Int
+let size_of r c = Option.with_default 1 (OrderedMap.get r c.size)
+
+/// The circuits after connecting boxes `i` and `j`.
+union : Circuits -> Int -> Int -> Circuits
+let union c i j =
+  let (a, p1) = find i c.parent
+  let (b, p2) = find j p1
+  if a == b then
+    ({ ...c; parent = p2 })
+  else
+    let (sa, sb) = (size_of a c, size_of b c)
+    let (big, small) = if sa >= sb then (a, b) else (b, a)
+    {
+      parent = OrderedMap.insert small big p2
+      size = OrderedMap.insert big (sa + sb) c.size
+      count = c.count - 1
+    }
+
+/// The product of the sizes of the three largest circuits of `n` boxes.
+top3 : Circuits -> Int -> Int
+let top3 c n =
+  List.range 0 n
+  |> List.filter (fun i -> Option.is_none (OrderedMap.get i c.parent))
+  |> List.map (size_of _ c)
+  |> List.sort
+  |> List.reverse
+  |> List.take 3
+  |> List.fold_left (*) 1
+
+/// `<part1> <part2>` for the boxes.
+solve : List Point -> String
+let solve points =
+  let n = List.length points
+  let indexed = List.map_indexed (fun i p -> (i, p)) points
+  let pairs =
+    indexed
+    |> List.flat_map (fun (i, a) -> List.drop (i + 1) indexed |> List.map (fun (j, b) -> (distance a b, i, j)))
+    |> List.sort
+  let x_of i = Int64.from_int (Option.with_default { x = 0; y = 0; z = 0 } (List.get i points)).x
+  // connects pair `k` onwards; `part1` is known once `k` passes `n`
+  connect : Int -> Circuits -> Int -> (Int, Int64)
+  let rec connect k c part1 =
+    let p1 = if k == n then top3 c n else part1
+    match List.get k pairs with
+    | Some (_, i, j) ->
+      let next = union c i j
+      if next.count == 1 then (p1, x_of i * x_of j) else connect (k + 1) next p1
+    | None -> (p1, 0i64)
+  let (part1, part2) = connect 0 { parent = OrderedMap.empty; size = OrderedMap.empty; count = n } 0
+  "\{show part1} \{show part2}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve (List.map parse_point (List.filter String.is_non_empty (String.lines text))))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

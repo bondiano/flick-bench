@@ -1,0 +1,70 @@
+/// aoc2025-d07, fast: two lists of `W` mutable cells holding this row's and
+/// the next row's path counts, swapped after every row and cleared while
+/// they are read. A count is kept in `1..p` (`p` standing for 0), so 0 marks
+/// a column without a beam. Whether cell `x` of row `y` is a splitter is
+/// element `y * (W + 1) + x` of a list of flags made from the input's bytes
+/// (`Bytes.from_string`): on the VM, `String.char_code_at` copies the whole
+/// string on every call (flick-lang#1851), and on Go a `List.get` on the list
+/// that `Bytes.from_string` returns converts the whole list on every call
+/// (flick-lang#1852).
+module App.Main exposing (main)
+
+import Bytes
+
+p : Int
+let p = 1000003
+
+/// Adds `n` (in `1..p`) to the count in `cell`, keeping it in `1..p`.
+add : Option (Ref Int) -> Int ->{} Unit
+let add cell n =
+  match cell with
+  | Some c ->
+    let s = Ref.get c + n
+    Ref.set c (if s > p then s - p else s)
+  | None -> ()
+
+/// `<part1> <part2>` for the input text, whose lines all end with `\n`.
+solve : String ->{} String
+let solve text =
+  let w = Option.with_default 0 (String.index_of "\n" text)
+  let h = String.length text / (w + 1)
+  let start = Option.with_default 0 (String.index_of "S" text)
+  let splitter = List.map (== 94) (Bytes.from_string text)
+  let mut cur = List.map_effect (fun x -> Ref.make (if x == start then 1 else 0)) (List.range 0 w)
+  let mut next = List.map_effect (fun _ -> Ref.make 0) (List.range 0 w)
+  let mut hit = 0
+  let mut y = 1
+  while y < h do
+    let base = y * (w + 1)
+    let mut x = 0
+    for c <- cur do
+      let n = Ref.get c
+      if n != 0 then {
+        Ref.set c 0
+        if List.get (base + x) splitter == Some true then {
+          hit = hit + 1
+          add (List.get (x - 1) next) n
+          add (List.get (x + 1) next) n
+        } else
+          add (List.get x next) n
+      }
+      x = x + 1
+    let full = cur
+    cur = next
+    next = full
+    y = y + 1
+  let mut total = 0
+  for c <- cur do
+    total = (total + Ref.get c) % p
+  "\{show hit} \{show total}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

@@ -23,7 +23,35 @@ name = "aoc2024-d16"
 version = "0.0.0"
 
 [[package]]
+name = "aoc2024-d20"
+version = "0.0.0"
+
+[[package]]
 name = "aoc2024-d22"
+version = "0.0.0"
+
+[[package]]
+name = "aoc2024-d23"
+version = "0.0.0"
+
+[[package]]
+name = "aoc2025-d04"
+version = "0.0.0"
+
+[[package]]
+name = "aoc2025-d07"
+version = "0.0.0"
+
+[[package]]
+name = "aoc2025-d08"
+version = "0.0.0"
+
+[[package]]
+name = "aoc2025-d09"
+version = "0.0.0"
+
+[[package]]
+name = "aoc2025-d11"
 version = "0.0.0"
 
 [[package]]
@@ -79,6 +107,14 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "mt-histogram"
+version = "0.0.0"
+
+[[package]]
+name = "mt-pipeline"
+version = "0.0.0"
+
+[[package]]
+name = "mt-tiles"
 version = "0.0.0"
 
 [[package]]

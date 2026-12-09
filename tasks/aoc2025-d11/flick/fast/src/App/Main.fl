@@ -1,0 +1,196 @@
+/// aoc2025-d11, fast: each name packed into its code `676a + 26b + c`
+/// (`0 .. 17575`), the outputs in compressed sparse rows, and Kahn's queue,
+/// incoming counts and path counts in lists of mutable cells indexed by code
+/// (part 2 in four lists, one per visited set).
+///
+/// Names are read from the input's bytes (`Bytes.from_string`) in two
+/// passes of one loop each: on the VM `String.char_code_at` copies the whole
+/// string on every call (flick-lang#1851).
+module App.Main exposing (main)
+
+import Bytes
+
+p : Int
+let p = 1000003
+
+/// The number of codes, `26^3`.
+codes : Int
+let codes = 17576
+
+/// `n` fresh cells holding 0.
+cells : Int ->{} List (Ref Int)
+let cells n = List.map_effect (fun _ -> Ref.make 0) (List.range 0 n)
+
+/// The value of cell `i`.
+at : List (Ref Int) -> Int ->{} Int
+let at cs i =
+  match List.get i cs with
+  | Some c -> Ref.get c
+  | None -> 0
+
+/// Sets cell `i` to `value`.
+put : List (Ref Int) -> Int -> Int ->{} Unit
+let put cs i value =
+  match List.get i cs with
+  | Some c -> Ref.set c value
+  | None -> ()
+
+/// Adds `n` (below `2p`) to the count in cell `i`, modulo `p`.
+add : List (Ref Int) -> Int -> Int ->{} Unit
+let add cs i n =
+  if n != 0 then
+    match List.get i cs with
+    | Some c -> Ref.set c ((Ref.get c + n) % p)
+    | None -> ()
+
+/// The code of a three-letter name.
+code : String -> Int
+let code name =
+  let letter i = Option.with_default 97 (String.char_code_at i name) - 97
+  (letter 0 * 26 + letter 1) * 26 + letter 2
+
+/// The outputs in compressed sparse rows: the outputs of code `u` are
+/// `targets[start[u] .. start[u + 1]]`. `indeg[u]` counts the inputs of `u`
+/// and `queue` has room for every device.
+type alias Graph = {
+  start : List (Ref Int)
+  targets : List (Ref Int)
+  indeg : List (Ref Int)
+  queue : List (Ref Int)
+}
+
+/// The graph of the input lines `abc: def ghi`, in two passes over `bytes`.
+parse : List Int ->{} Graph
+let parse bytes =
+  // pass 1: `start[c]` counts the outputs of `c`, `indeg[c]` its inputs
+  let start = cells (codes + 1)
+  let indeg = cells codes
+  let mut acc = 0
+  let mut len = 0
+  let mut owner = 0
+  let mut lines = 0
+  let mut edges = 0
+  for b <- bytes do
+    if b >= 97 then {
+      acc = acc * 26 + b - 97
+      len = len + 1
+    } else {
+      if b == 58 then {
+        owner = acc
+        lines = lines + 1
+      } else if len == 3 then {
+        add start owner 1
+        add indeg acc 1
+        edges = edges + 1
+      }
+      acc = 0
+      len = 0
+    }
+  // `start[c]` becomes the end of row `c`; pass 2 fills each row from its end
+  let mut c = 1
+  while c <= codes do
+    put start c (at start c + at start (c - 1))
+    c = c + 1
+  let targets = cells edges
+  for b <- bytes do
+    if b >= 97 then {
+      acc = acc * 26 + b - 97
+      len = len + 1
+    } else {
+      if b == 58 then
+        owner = acc
+      else if len == 3 then {
+        let slot = at start owner - 1
+        put start owner slot
+        put targets slot acc
+      }
+      acc = 0
+      len = 0
+    }
+  { start = start; targets = targets; indeg = indeg; queue = cells (lines + 1) }
+
+/// Kahn's algorithm: fills `g.queue` with every device that has a line or
+/// an input in a topological order and returns their number.
+sort : Graph ->{} Int
+let sort g =
+  let mut tail = 0
+  let mut c = 0
+  while c < codes do
+    if at g.indeg c == 0 && at g.start c < at g.start (c + 1) then {
+      put g.queue tail c
+      tail = tail + 1
+    }
+    c = c + 1
+  let mut head = 0
+  while head < tail do
+    let u = at g.queue head
+    let mut i = at g.start u
+    let stop = at g.start (u + 1)
+    while i < stop do
+      let v = at g.targets i
+      let n = at g.indeg v - 1
+      put g.indeg v n
+      if n == 0 then {
+        put g.queue tail v
+        tail = tail + 1
+      }
+      i = i + 1
+    head = head + 1
+  tail
+
+/// `<part1> <part2>`: path counts pushed along the first `n` devices of
+/// `g.queue`. Part 1 counts in `paths`; part 2 in `s0` (neither visited),
+/// `s1` (only `dac`), `s2` (only `fft`) and `s3` (both).
+count_paths : Graph -> Int ->{} String
+let count_paths g n =
+  let (dac, fft) = (code "dac", code "fft")
+  let paths = cells codes
+  let s0 = cells codes
+  let s1 = cells codes
+  let s2 = cells codes
+  let s3 = cells codes
+  put paths (code "you") 1
+  put s0 (code "svr") 1
+  let mut k = 0
+  while k < n do
+    let u = at g.queue k
+    let here = at paths u
+    let (a0, a1, a2, a3) = (at s0 u, at s1 u, at s2 u, at s3 u)
+    let mut i = at g.start u
+    let stop = at g.start (u + 1)
+    while i < stop do
+      let v = at g.targets i
+      add paths v here
+      if v == dac then {
+        add s1 v (a0 + a1)
+        add s3 v (a2 + a3)
+      } else if v == fft then {
+        add s2 v (a0 + a2)
+        add s3 v (a1 + a3)
+      } else {
+        add s0 v a0
+        add s1 v a1
+        add s2 v a2
+        add s3 v a3
+      }
+      i = i + 1
+    k = k + 1
+  let out = code "out"
+  "\{show (at paths out)} \{show (at s3 out)}"
+
+/// `<part1> <part2>` for the input text.
+solve : String ->{} String
+let solve text =
+  let g = parse (Bytes.from_string text)
+  count_paths g (sort g)
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

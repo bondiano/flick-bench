@@ -1,0 +1,102 @@
+/// aoc2024-d23, idiomatic: a persistent map from each name to the set of its
+/// neighbours' names, and Bron–Kerbosch over persistent sets of names.
+///
+/// The map and the sets are `OrderedMap`/`OrderedSet`, not
+/// `HashMap`/`HashSet`: on the VM target a `HashMap`/`HashSet` operation is
+/// linear in the collection's size (flick-lang#1835).
+module App.Main exposing (main)
+
+import OrderedMap exposing (OrderedMap)
+import OrderedSet exposing (OrderedSet)
+
+/// A set of computer names.
+type alias Names = OrderedSet String
+
+/// The neighbours of every computer.
+type alias Graph = OrderedMap String Names
+
+/// The neighbours of `name`.
+neighbours : Graph -> String -> Names
+let neighbours graph name = Option.with_default OrderedSet.empty (OrderedMap.get name graph)
+
+/// The graph with `b` added to the neighbours of `a`.
+link : Graph -> String -> String -> Graph
+let link graph a b = OrderedMap.insert a (OrderedSet.insert b (neighbours graph a)) graph
+
+/// The members of `a` that are also in `b`, walking the smaller set.
+shared : Names -> Names -> Seq String
+let shared a b =
+  let (small, big) = if OrderedSet.size a <= OrderedSet.size b then (a, b) else (b, a)
+  OrderedSet.to_seq small |> Seq.filter (OrderedSet.member _ big)
+
+/// The set of the members of `a` that are also in `b`.
+intersect : Names -> Names -> Names
+let intersect a b = OrderedSet.from_seq (shared a b)
+
+/// The number of members of `a` that are also in `b`.
+common : Names -> Names -> Int
+let common a b = Seq.fold (fun n _ -> n + 1) 0 (shared a b)
+
+/// Whether a name starts with `t`.
+starts_t : String -> Bool
+let starts_t = String.starts_with "t"
+
+/// The larger of `best` and the largest maximal clique that extends `r`
+/// with members of `p` and none of `x`: Bron–Kerbosch with pivoting.
+bron_kerbosch : Graph -> List String -> Names -> Names -> List String -> List String
+let rec bron_kerbosch graph r p x best =
+  if OrderedSet.size p == 0 then
+    if OrderedSet.size x == 0 && List.length r > List.length best then r else best
+  else
+    let most (u, n) w =
+      let c = common p (neighbours graph w)
+      if c > n then (w, c) else (u, n)
+    let (pivot, _) =
+      Seq.append (OrderedSet.to_seq p) (OrderedSet.to_seq x) |> Seq.fold most ("", -1)
+    let near = neighbours graph pivot
+    let candidates =
+      OrderedSet.to_seq p |> Seq.filter (fun v -> not (OrderedSet.member v near)) |> Seq.to_list
+    let branch (p2, x2, found) v =
+      let nv = neighbours graph v
+      let found2 = bron_kerbosch graph ([v] ++ r) (intersect p2 nv) (intersect x2 nv) found
+      (OrderedSet.remove v p2, OrderedSet.insert v x2, found2)
+    let (_, _, found) = List.fold_left branch (p, x, best) candidates
+    found
+
+/// `26 * (first letter - 'a') + (second letter - 'a')`.
+code : String -> Int
+let code name =
+  let at i = Option.with_default 97 (String.char_code_at i name) - 97
+  26 * at 0 + at 1
+
+/// `<part1> <K> <H>` for the links.
+solve : List (String, String) -> String
+let solve links =
+  let graph = List.fold_left (fun g (a, b) -> link (link g a b) b a) OrderedMap.empty links
+  let triangles n (a, b) =
+    let t = starts_t a || starts_t b
+    shared (neighbours graph a) (neighbours graph b)
+    |> Seq.fold (fun m c -> if c > b && (t || starts_t c) then m + 1 else m) n
+  let part1 = List.fold_left triangles 0 links
+  let everyone = OrderedMap.to_seq graph |> Seq.map (fun (name, _) -> name) |> OrderedSet.from_seq
+  let best = List.sort (bron_kerbosch graph [] everyone OrderedSet.empty [])
+  let (checksum, _) = List.fold_left (fun (h, i) name -> (h + i * code name, i + 1)) (0, 1) best
+  "\{show part1} \{show (List.length best)} \{show checksum}"
+
+/// The link of a line `ab-cd`, its names in alphabetical order.
+parse_link : String -> Option (String, String)
+let parse_link line =
+  match String.split "-" line with
+  | [a, b] -> Some (if a < b then (a, b) else (b, a))
+  | _ -> None
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve (List.filter_map parse_link (String.lines text)))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

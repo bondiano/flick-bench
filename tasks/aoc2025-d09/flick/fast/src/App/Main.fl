@@ -1,0 +1,143 @@
+/// aoc2025-d09, fast: compressed coordinates as sorted lists searched by
+/// bisection, the vertical edges sorted by column once, one flat list of
+/// prefix sums indexed by `j * (W + 1) + i`, the red tiles as four lists of
+/// `Int`, and `while` loops over every pair of red tiles. Areas are `Int64`;
+/// coordinates and counts are `Int`.
+///
+/// The rows are built as immutable `List Int`s, not by setting a list of
+/// mutable cells as `aoc2024-d06` does: a `List (Ref Int)` boxes every read
+/// on Go and JS, which made this program twice as slow there (it was a fifth
+/// faster on the VM). A cell is tested against the few columns where edges
+/// cross the lines above and below its row instead of being set run by run.
+module App.Main exposing (main)
+
+/// A vertical edge of the polygon: its compressed column and its lowest and
+/// highest rows.
+type alias Edge = { column : Int; lo : Int; hi : Int }
+
+/// The tile on a line `x,y`. The text is split into lines rather than read
+/// byte by byte: on the VM every `String.char_code_at` copies the whole
+/// string (flick-lang#1851).
+parse_tile : String -> Option (Int, Int)
+let parse_tile line =
+  match List.map Int.parse (String.split "," line) with
+  | [Some x, Some y] -> Some (x, y)
+  | _ -> None
+
+/// The sorted distinct values `c` and `c + 1` of the coordinates `c`:
+/// compressed cell `i` is the tile range `values[i] ..< values[i + 1]`.
+compress : List Int -> List Int
+let compress coords = List.flat_map ([_1, _1 + 1]) coords |> List.sort |> List.dedupe_adjacent
+
+/// The index of `v` in the sorted list `values` of length `n`, which holds it.
+search : List Int -> Int -> Int -> Int
+let search values n v =
+  let mut lo = 0
+  let mut hi = n
+  while hi - lo > 1 do
+    let mid = (lo + hi) / 2
+    if Option.with_default 0 (List.get mid values) <= v then lo = mid else hi = mid
+  lo
+
+/// Element `i` of `xs`.
+at : List Int -> Int -> Int
+let at xs i = Option.with_default 0 (List.get i xs)
+
+/// Whether column `i` lies in a closed run between the 1st and 2nd, 3rd
+/// and 4th, … of the sorted columns `cuts` of a line: it is one of them, or
+/// an odd number of them lie before it.
+covered : List Int -> Int -> Bool
+let covered cuts i =
+  let mut before = 0
+  let mut on = false
+  for c <- cuts do
+    if c < i then before = before + 1 else if c == i then on = true
+  on || before % 2 == 1
+
+/// The columns of the edges (sorted by column) that cross the line between
+/// rows `t` and `t + 1`.
+cuts : List Edge -> Int -> List Int
+let cuts edges t = List.filter (_1.lo <= t && t < _1.hi) edges |> List.map .column
+
+/// The prefix sums of rows `..j + 1` from those of rows `..j` (`prev`) and
+/// the row `y` of compressed row `j`, twice. A cell of row `y` is in the
+/// polygon when it lies in the closure of an inside run of the line just
+/// above the row (between rows `y` and `y + 1`) or just below it (between
+/// `y - 1` and `y`).
+next_sums : List Edge -> Int -> List Int -> Int -> (List Int, List Int)
+let next_sums edges w prev y =
+  let above = cuts edges y
+  let below = cuts edges (y - 1)
+  let step acc i =
+    let s = if covered above i || covered below i then acc + 1 else acc
+    (s, s)
+  let (_, running) = List.map_accum 0 step (List.range 0 w)
+  let next = prev |> List.zip_with ([0] ++ running) (+)
+  (next, next)
+
+/// `<part1> <part2>` for the input text.
+solve : String -> String
+let solve text =
+  let points = String.lines text |> List.filter_map parse_tile
+  let px = List.map (fun (x, _) -> x) points
+  let py = List.map (fun (_, y) -> y) points
+  let xs = compress px
+  let ys = compress py
+  let w = List.length xs
+  let h = List.length ys
+  // `search` is pure so that `List.map` builds these: on Go, every `List.get`
+  // on a `List.map_effect` result converts the whole list (flick-lang#1852)
+  let pc = List.map (search xs w) px
+  let pr = List.map (search ys h) py
+  let n = List.length points
+  let edges =
+    List.zip points (List.drop 1 points ++ List.take 1 points)
+    |> List.filter (fun ((ax, _), (bx, _)) -> ax == bx)
+    |> List.map (fun ((x, ay), (_, by)) ->
+      { column = search xs w x; lo = Int.min ay by; hi = Int.max ay by }
+    )
+    |> List.sort_by (fun a b -> compare a.column b.column)
+  let stride = w + 1
+  let zero = List.repeat stride 0
+  let (_, rows) = List.map_accum zero (next_sums edges w) ys
+  let sums = List.concat ([zero] ++ rows)
+  let mut part1 = 0i64
+  let mut part2 = 0i64
+  let mut a = 0
+  while a < n do
+    let ax = at px a
+    let ay = at py a
+    let ac = at pc a
+    let ar = at pr a
+    let mut b = a + 1
+    while b < n do
+      let dx = ax - at px b
+      let dy = ay - at py b
+      let width = if dx < 0 then 1 - dx else dx + 1
+      let height = if dy < 0 then 1 - dy else dy + 1
+      let area = Int64.from_int width * Int64.from_int height
+      if area > part1 then part1 = area
+      let bc = at pc b
+      let br = at pr b
+      let c0 = if ac < bc then ac else bc
+      let c1 = if ac < bc then bc + 1 else ac + 1
+      let r0 = if ar < br then ar else br
+      let r1 = if ar < br then br + 1 else ar + 1
+      let lo = r0 * stride
+      let hi = r1 * stride
+      let count = at sums (hi + c1) - at sums (lo + c1) - at sums (hi + c0) + at sums (lo + c0)
+      if count == (c1 - c0) * (r1 - r0) && area > part2 then part2 = area
+      b = b + 1
+    a = a + 1
+  "\{show part1} \{show part2}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

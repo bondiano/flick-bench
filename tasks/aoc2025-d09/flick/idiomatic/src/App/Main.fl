@@ -1,0 +1,143 @@
+/// aoc2025-d09, idiomatic: the red tiles as a list of records, compressed
+/// coordinates with a sorted map from coordinate to index, the cell flags
+/// and prefix sums as lists of rows, and folds over every pair of red tiles.
+/// Areas are `Int64`; coordinates and counts are `Int`.
+///
+/// The maps are `OrderedMap`s, not `HashMap`s: on the VM a `HashMap`
+/// lookup is linear in the map's size (flick-lang#1835).
+module App.Main exposing (main)
+
+import OrderedMap exposing (OrderedMap)
+
+/// A red tile: its column and row, and their compressed indices.
+type alias Tile = { x : Int; y : Int; col : Int; row : Int }
+
+/// A vertical edge of the polygon: its compressed column and its lowest and
+/// highest rows.
+type alias Edge = { column : Int; lo : Int; hi : Int }
+
+/// The tile on a line `x,y`.
+parse_tile : String -> Option (Int, Int)
+let parse_tile line =
+  match List.map Int.parse (String.split "," line) with
+  | [Some x, Some y] -> Some (x, y)
+  | _ -> None
+
+/// The sorted distinct values `c` and `c + 1` of the coordinates `c`:
+/// compressed cell `i` is the tile range `values[i] ..< values[i + 1]`.
+compress : List Int -> List Int
+let compress coords =
+  List.flat_map ([_1, _1 + 1]) coords |> List.sort |> List.dedupe_adjacent
+
+/// Each value's index in `values`.
+index_of : List Int -> OrderedMap Int Int
+let index_of values =
+  List.map_indexed (_2, _1) values
+  |> List.fold_left (fun m (c, i) -> OrderedMap.insert c i m) OrderedMap.empty
+
+/// The index of `c` in `index`.
+lookup : OrderedMap Int Int -> Int -> Int
+let lookup index c = Option.with_default 0 (OrderedMap.get c index)
+
+/// Whether edge `e` crosses the line just above row `y` (when `above`) or
+/// the line just below it.
+crosses : Bool -> Int -> Edge -> Bool
+let crosses above y e = if above then e.lo <= y && y < e.hi else e.lo < y && y <= e.hi
+
+/// `acc` and the closed runs between the 1st and 2nd, 3rd and 4th, … of
+/// the sorted columns `cuts`.
+runs : List Int -> List (Int, Int) -> List (Int, Int)
+let rec runs cuts acc =
+  match cuts with
+  | [a, b, ...rest] -> runs rest (acc ++ [(a, b)])
+  | _ -> acc
+
+/// The flags of the `width` cells of row `y`: a cell is in the polygon when
+/// it lies in the closure of an inside run of the line just above the row
+/// or of the line just below it.
+row_flags : List Edge -> Int -> Int -> List Bool
+let row_flags edges width y =
+  let cuts above = List.filter (crosses above y) edges |> List.map .column |> List.sort
+  let inside = runs (cuts true) [] ++ runs (cuts false) []
+  List.map (fun i -> List.any (fun (a, b) -> a <= i && i <= b) inside) (List.range 0 width)
+
+/// The running count `acc` of cells in the polygon after a cell with
+/// `flag`, twice.
+count : Int -> Bool -> (Int, Int)
+let count acc flag =
+  let n = if flag then acc + 1 else acc
+  (n, n)
+
+/// The prefix sums of rows `..j + 1` from those of rows `..j` (`prev`) and
+/// the flags of row `j`, twice.
+next_sums : List Int -> List Bool -> (List Int, List Int)
+let next_sums prev flags =
+  let (_, running) = List.map_accum 0 count flags
+  let next = prev |> List.zip_with ([0] ++ running) (+)
+  (next, next)
+
+/// The prefix sums of the rows of flags: element `i` of row `j` is the
+/// number of cells in the polygon in rows `..j` and columns `..i`.
+prefix_sums : List (List Bool) -> Int -> List (List Int)
+let prefix_sums rows width =
+  let zero = List.repeat (width + 1) 0
+  let (_, sums) = List.map_accum zero next_sums rows
+  [zero] ++ sums
+
+/// Element `c` of row `r`.
+at : List (List Int) -> Int -> Int -> Int
+let at sums r c = Option.with_default 0 (Option.bind (List.get c) (List.get r sums))
+
+/// Whether every cell of the rectangle with corners `a` and `b` is in the
+/// polygon.
+filled : List (List Int) -> Tile -> Tile -> Bool
+let filled sums a b =
+  let c0 = Int.min a.col b.col
+  let c1 = Int.max a.col b.col + 1
+  let r0 = Int.min a.row b.row
+  let r1 = Int.max a.row b.row + 1
+  at sums r1 c1 - at sums r0 c1 - at sums r1 c0 + at sums r0 c0 == (c1 - c0) * (r1 - r0)
+
+/// The area of the rectangle with corners `a` and `b`.
+area : Tile -> Tile -> Int64
+let area a b = Int64.from_int (Int.abs (a.x - b.x) + 1) * Int64.from_int (Int.abs (a.y - b.y) + 1)
+
+/// The largest areas `(part1, part2)` over the pairs of the tiles.
+best : List (List Int) -> List Tile -> (Int64, Int64) -> (Int64, Int64)
+let rec best sums tiles acc =
+  match tiles with
+  | [a, ...rest] ->
+    let step (p1, p2) b =
+      let s = area a b
+      (Int64.max p1 s, if filled sums a b then Int64.max p2 s else p2)
+    best sums rest (List.fold_left step acc rest)
+  | [] -> acc
+
+/// `<part1> <part2>` for the input text.
+solve : String -> String
+let solve text =
+  let points = String.lines text |> List.filter_map parse_tile
+  let xs = compress (List.map (fun (x, _) -> x) points)
+  let ys = compress (List.map (fun (_, y) -> y) points)
+  let cols = index_of xs
+  let rows = index_of ys
+  let tiles = List.map (fun (x, y) -> { x = x; y = y; col = lookup cols x; row = lookup rows y }) points
+  let edges =
+    List.zip tiles (List.drop 1 tiles ++ List.take 1 tiles)
+    |> List.filter (fun (a, b) -> a.x == b.x)
+    |> List.map (fun (a, b) -> { column = a.col; lo = Int.min a.y b.y; hi = Int.max a.y b.y })
+  let width = List.length xs
+  let sums = prefix_sums (List.map (row_flags edges width) ys) width
+  let (part1, part2) = best sums tiles (0i64, 0i64)
+  "\{show part1} \{show part2}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

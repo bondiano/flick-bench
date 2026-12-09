@@ -1,0 +1,13 @@
+id = "mt-pipeline"
+class = "mt"
+title = "Bounded-channel pipeline"
+source = ""
+generator = "line"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { line = "1 1200 1024" }
+bench = { line = "1 800000 1024" }
+bench2 = { line = "1 1600000 1024" }
+small = { line = "1 20000 1024" }
+small2 = { line = "1 40000 1024" }

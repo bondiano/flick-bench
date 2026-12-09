@@ -1,0 +1,13 @@
+id = "aoc2025-d07"
+class = "aoc"
+title = "Beam splitters"
+source = "https://adventofcode.com/2025/day/7"
+generator = "splitters"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { seed = 1, width = 101, height = 100 }
+bench = { seed = 1, width = 1001, height = 1000 }
+bench2 = { seed = 1, width = 1415, height = 1414 }
+small = { seed = 1, width = 501, height = 500 }
+small2 = { seed = 1, width = 707, height = 706 }

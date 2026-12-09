@@ -1,0 +1,13 @@
+id = "mt-tiles"
+class = "mt"
+title = "Fixed-point Mandelbrot tiles"
+source = ""
+generator = "line"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { line = "64 48 64" }
+bench = { line = "1440 1080 384" }
+bench2 = { line = "2048 1536 384" }
+small = { line = "320 240 128" }
+small2 = { line = "448 336 128" }

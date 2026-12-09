@@ -1,0 +1,104 @@
+/// mt-pipeline, fast: the fibers and bounded `Queue`s of the idiomatic
+/// version with batches of 256 values per message, an inlined minstd step
+/// and one preallocated histogram of mutable cells.
+module App.Main exposing (main)
+
+/// A channel of batches of minstd states.
+type alias Chan = Queue.Queue none (List Int)
+
+/// `s` after `k` minstd steps, by Schrage's method so it stays within 32
+/// bits, where the Mersenne reduction would need 64-bit products.
+steps : Int -> Int -> Int
+let steps k s =
+  let mut x = s
+  let mut i = k
+  while i > 0 do
+    let t = 48271 * (x % 44488) - 3399 * (x / 44488)
+    x = if t > 0 then t else t + 2147483647
+    i = i - 1
+  x
+
+/// Sends the `items` states after `seed` into `a`, 256 to a message.
+produce : Int -> Int -> Chan ->{Async} Unit
+let produce seed items a =
+  let s = Ref.make seed
+  let mut left = items
+  while left > 0 do
+    let n = if left < 256 then left else 256
+    let batch =
+      List.map_effect
+        (fun _ ->
+          Ref.set s (steps 1 (Ref.get s))
+          Ref.get s
+        )
+        (List.range 0 n)
+    let _ = Queue.offer batch a
+    left = left - n
+
+/// Passes every batch of `a` on to `b`, each value 32 steps further.
+work : Chan -> Chan ->{Async} Unit
+let rec work a b =
+  match Queue.take a with
+  | Some batch ->
+    let _ = Queue.offer (List.map (steps 32) batch) b
+    work a b
+  | None -> ()
+
+/// Counts every value of `b` into `hist`; the accumulator.
+consume : List (Ref Int) -> Chan ->{Async} Int
+let consume hist b =
+  let mut acc = 0
+  let mut open = true
+  while open do
+    match Queue.take b with
+    | Some batch ->
+      for w <- batch do
+        // `%` is one instruction; the mask `Int.bit_and w 1023` is a call
+        match List.get (w % 1024) hist with
+        | Some count -> Ref.set count (Ref.get count + 1)
+        | None -> ()
+        acc = (acc + w % 1000003 * (w % 1009)) % 1000003
+    | None -> open = false
+  acc
+
+/// `<H> <A>` for `seed items capacity` on `threads` workers.
+run : List Int -> Int ->{Async} String
+let run nums threads =
+  let assert [seed, items, capacity] = nums as "the input is `seed items capacity`"
+  let a : Chan = Queue.bounded capacity
+  let b : Chan = Queue.bounded capacity
+  let hist = List.map_effect (fun _ -> Ref.make 0) (List.range 0 1024)
+  let acc = scope s {
+    let producer =
+      Fiber.spawn s (fun _ -> ()) (task {
+        produce seed items a
+        ignore (Queue.end a)
+      })
+    let consumer = Fiber.spawn s (fun _ -> ()) (task { consume hist b })
+    let workers =
+      List.map_effect (fun _ -> Fiber.spawn s (fun _ -> ()) (task { work a b })) (List.range 0 threads)
+    let _ = Fiber.join_all workers
+    ignore (Queue.end b)
+    Fiber.join producer
+    Fiber.join consumer
+  }
+  let p = 1000003
+  let mut h = 0
+  let mut i = 0
+  for count <- hist do
+    h = (h + Ref.get count % p * (i + 1)) % p
+    i = i + 1
+  "\{show h} \{show acc}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ...rest] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    let nums = String.split " " (String.trim text) |> List.filter_map Int.parse
+    let threads = List.head rest |> Option.bind Int.parse |> Option.with_default 1
+    Platform.stdout_line (run nums threads)
+  | _ -> Platform.stdout_line "usage: main <input> [threads]"
+}

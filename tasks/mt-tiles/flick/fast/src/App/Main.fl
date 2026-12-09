@@ -1,0 +1,65 @@
+/// mt-tiles, fast: `T` worker tasks, worker `w` taking rows `w, w + T, …`,
+/// with the escape loop inlined into `while` loops over mutable locals,
+/// floor divisions by `/` instead of shift calls, and one `(S, N)` per
+/// worker.
+module App.Main exposing (main)
+
+/// The partial `(S, N)` of worker `w` of `threads`.
+worker : List Int -> Int -> Int ->{} (Int, Int)
+let worker nums threads w =
+  let assert [width, height, maxiter] = nums as "the input is `width height maxiter`"
+  let mut s = 0
+  let mut n = 0
+  let mut py = w
+  while py < height do
+    let cy = -6144 + py * 12288 / height
+    let mut px = 0
+    while px < width do
+      let cx = -10240 + px * 14336 / width
+      let mut x = 0
+      let mut y = 0
+      let mut i = 0
+      while i < maxiter do
+        // squares are non-negative, so the truncating `/` is the floor
+        let x2 = x * x / 4096
+        let y2 = y * y / 4096
+        if x2 + y2 > 16384 then break
+        // `(2xy) >> 12` is `⌊xy / 2048⌋`; the bias `2048 * 300000` exceeds
+        // `|xy| < 6 * 10^8`, so the dividend stays non-negative and below
+        // 2^31 and `/` floors without the `Int.shift_right` call, which
+        // allocates on the VM
+        y = (x * y + 614400000) / 2048 - 300000 + cy
+        x = x2 - y2 + cx
+        i = i + 1
+      s = (s + i) % 1000003
+      if i == maxiter then n = n + 1
+      px = px + 1
+    py = py + threads
+  (s, n)
+
+/// `<S> <N>` for `width height maxiter` on `threads` workers.
+run : List Int -> Int ->{Async} String
+let run nums threads =
+  let partials =
+    List.range 0 threads
+    |> List.map (fun w -> task { worker nums threads w })
+    |> parallel_all threads
+  let mut s = 0
+  let mut n = 0
+  for (ps, pn) <- partials do
+    s = (s + ps) % 1000003
+    n = n + pn
+  "\{show s} \{show n}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ...rest] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    let nums = String.split " " (String.trim text) |> List.filter_map Int.parse
+    let threads = List.head rest |> Option.bind Int.parse |> Option.with_default 1
+    Platform.stdout_line (run nums threads)
+  | _ -> Platform.stdout_line "usage: main <input> [threads]"
+}
