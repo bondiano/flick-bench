@@ -1,5 +1,8 @@
 //! Input generators named by `generator` in `task.toml`.
 
+mod graphs;
+mod lab;
+
 use std::fs;
 use std::path::Path;
 
@@ -31,6 +34,20 @@ pub fn generate(task: &Task, scale: &str, out: &Path) -> Result<(), String> {
         "region-grid" => region_grid(int("seed")?, int("size")? as usize),
         "maze" => maze(int("seed")?, int("size")? as usize),
         "secrets" => secrets(int("seed")?, int("count")? as usize),
+        "track" => graphs::track(int("seed")?, int("size")? as usize),
+        "lan" => graphs::lan(
+            int("seed")?,
+            int("nodes")? as usize,
+            int("degree")? as usize,
+            int("clique")? as usize,
+        ),
+        "rolls" => lab::rolls(int("seed")?, int("size")? as usize, int("percent")?),
+        "intervals" => lab::intervals(int("seed")?, int("ranges")? as usize, int("ids")? as usize),
+        "splitters" => lab::splitters(
+            int("seed")?,
+            int("width")? as usize,
+            int("height")? as usize,
+        ),
         other => return Err(format!("{}: unknown generator `{other}`", task.id)),
     };
     if let Some(dir) = out.parent() {
@@ -182,6 +199,27 @@ fn region_grid(seed: u64, size: usize) -> String {
 fn maze(seed: u64, size: usize) -> String {
     let mut rng = Minstd::new(seed);
     let n = size | 1;
+    let mut cells = carve(&mut rng, n);
+    for _ in 0..n * n / 40 {
+        let (x, y) = (
+            1 + rng.below((n - 2) as u64) as usize,
+            1 + rng.below((n - 2) as u64) as usize,
+        );
+        let i = y * n + x;
+        let open = |j: usize| cells[j] == b'.';
+        if cells[i] == b'#' && ((open(i - 1) && open(i + 1)) || (open(i - n) && open(i + n))) {
+            cells[i] = b'.';
+        }
+    }
+    cells[(n - 2) * n + 1] = b'S';
+    cells[n + n - 2] = b'E';
+    rows(&cells, n)
+}
+
+/// A perfect maze on the odd cells of an `n * n` grid (odd `n`, walls `#`,
+/// corridors `.`), carved by a randomized depth-first search from the
+/// bottom-left corner cell.
+fn carve(rng: &mut Minstd, n: usize) -> Vec<u8> {
     let mut cells = vec![b'#'; n * n];
     let start = (n - 2) * n + 1;
     cells[start] = b'.';
@@ -210,20 +248,7 @@ fn maze(seed: u64, size: usize) -> String {
         cells[d] = b'.';
         stack.push(d);
     }
-    for _ in 0..n * n / 40 {
-        let (x, y) = (
-            1 + rng.below((n - 2) as u64) as usize,
-            1 + rng.below((n - 2) as u64) as usize,
-        );
-        let i = y * n + x;
-        let open = |j: usize| cells[j] == b'.';
-        if cells[i] == b'#' && ((open(i - 1) && open(i + 1)) || (open(i - n) && open(i + n))) {
-            cells[i] = b'.';
-        }
-    }
-    cells[start] = b'S';
-    cells[n + n - 2] = b'E';
-    rows(&cells, n)
+    cells
 }
 
 /// `count` lines, each an initial secret in `1..2^24`.
@@ -234,7 +259,7 @@ fn secrets(seed: u64, count: usize) -> String {
         .collect()
 }
 
-fn rows(cells: &[u8], n: usize) -> String {
+pub(crate) fn rows(cells: &[u8], n: usize) -> String {
     let mut text = String::with_capacity(n * (n + 1));
     for row in cells.chunks(n) {
         text.push_str(std::str::from_utf8(row).expect("ascii grid"));
