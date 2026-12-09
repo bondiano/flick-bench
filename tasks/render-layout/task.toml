@@ -1,0 +1,13 @@
+id = "render-layout"
+class = "render"
+title = "Incremental box-tree layout"
+source = ""
+generator = "line"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { line = "1 300 200" }
+bench = { line = "1 100000 300000" }
+bench2 = { line = "1 200000 500000" }
+small = { line = "1 10000 10000" }
+small2 = { line = "1 10000 20000" }

@@ -1,0 +1,204 @@
+/// render-layout, idiomatic: a persistent tree of node records. An edit
+/// rebuilds the path from the root to the edited node, re-measuring each
+/// node on it from its children; the random stream is threaded as a value.
+///
+/// Children are grouped with an `OrderedMap`, not a `HashMap`: on the VM a
+/// `HashMap` insert or lookup is linear in the map's size (#1835).
+module App.Main exposing (main)
+
+import OrderedMap exposing (OrderedMap)
+import OrderedSet
+
+type Axis = Row | Column
+
+/// A box: its drawn properties and its measured size.
+type alias Box = {
+  axis : Axis
+  w : Int
+  h : Int
+  pad : Int
+  gap : Int
+  width : Int
+  height : Int
+}
+
+/// A box and its children, ordered by id.
+type Node = Node Box (List Node)
+
+/// One node as drawn from the stream.
+type alias Drawn = { parent : Int; box : Box }
+
+/// The fixed shape of the tree: for every node its parent, its index among
+/// its siblings and whether it is a leaf.
+type alias Shape = { parents : List Int; ranks : List Int; leaves : List Bool }
+
+/// What every edit reads and replaces.
+type alias State = { root : Node; rng : Int; sum : Int }
+
+/// The checksum modulus.
+p : Int
+let p = 1000003
+
+/// The next minstd draw below `k` and the next state, by Schrage's method
+/// so it stays within 32 bits.
+below : Int -> Int -> (Int, Int)
+let below k s =
+  let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+  let next = if t > 0 then t else t + 2147483647
+  (next % k, next)
+
+/// Node `i`, drawn in the order of the task.
+draw : Int -> Int -> (Int, Drawn)
+let draw s0 i =
+  let (parent, s1) = if i > 0 then below i s0 else (-1, s0)
+  let (axis, s2) = below 2 s1
+  let (w, s3) = below 100 s2
+  let (h, s4) = below 30 s3
+  let (pad, s5) = below 5 s4
+  let (gap, s6) = below 4 s5
+  let box = {
+    axis = if axis == 0 then Row else Column
+    w = 1 + w
+    h = 1 + h
+    pad = pad
+    gap = gap
+    width = 0
+    height = 0
+  }
+  (s6, { parent = parent; box = box })
+
+box : Node -> Box
+let box node =
+  match node with
+  | Node b _ -> b
+
+/// `b` with its size measured from `kids`.
+measure : Box -> List Node -> Box
+let measure b kids =
+  match kids with
+  | [] -> { ...b; width = b.w; height = b.h }
+  | _ ->
+    let widths = List.map (fun k -> (box k).width) kids
+    let heights = List.map (fun k -> (box k).height) kids
+    let edge = 2 * b.pad
+    let gaps = b.gap * (List.length kids - 1)
+    let total = List.fold_left (+) 0 _
+    let widest = List.fold_left Int.max 0 _
+    match b.axis with
+    | Row -> { ...b; width = edge + total widths + gaps; height = edge + widest heights }
+    | Column -> { ...b; width = edge + widest widths; height = edge + total heights + gaps }
+
+/// Adds node `i`, whose children are all in `pending`, to the children of
+/// its parent. Going down from the last id, each node's children arrive in
+/// decreasing id order and are put in front.
+attach : List Drawn -> OrderedMap Int (List Node) -> Int -> OrderedMap Int (List Node)
+let attach drawn pending i =
+  let assert Some d = List.get i drawn as "a drawn node"
+  let kids = Option.with_default [] (OrderedMap.get i pending)
+  let siblings = Option.with_default [] (OrderedMap.get d.parent pending)
+  OrderedMap.insert d.parent ([Node (measure d.box kids) kids] ++ siblings) (OrderedMap.remove i pending)
+
+/// The index of the next child of `q` among its siblings, and the
+/// children counted so far with it.
+rank : OrderedMap Int Int -> Int -> (OrderedMap Int Int, Int)
+let rank counts q =
+  let r = Option.with_default 0 (OrderedMap.get q counts)
+  (OrderedMap.insert q (r + 1) counts, r)
+
+/// The index of each node among its siblings.
+ranks : List Int -> List Int
+let ranks parents =
+  let (_, rs) = List.map_accum OrderedMap.empty rank parents
+  rs
+
+/// The child indices from the root down to `v`, put in front of `acc`.
+path_to : Shape -> Int -> List Int -> List Int
+let rec path_to shape v acc =
+  match (List.get v shape.parents, List.get v shape.ranks) with
+  | (Some q, Some r) when q >= 0 -> path_to shape q ([r] ++ acc)
+  | _ -> acc
+
+/// A change to one box: a leaf gets a new size, a container a new gap.
+type Change = Resize Int Int | Regap Int
+
+/// `b` with `change` applied.
+apply : Change -> Box -> Box
+let apply change b =
+  match change with
+  | Resize w h -> { ...b; w = w; h = h }
+  | Regap gap -> { ...b; gap = gap }
+
+/// `node` with `change` applied to the node at `path` below it and every
+/// node on the way re-measured.
+update : Change -> List Int -> Node -> Node
+let rec update change path node =
+  match node with
+  | Node b kids ->
+    match path with
+    | [] -> Node (measure (apply change b) kids) kids
+    | [r, ...rest] ->
+      match List.get r kids with
+      | Some kid ->
+        let changed = List.set r (update change rest kid) kids
+        Node (measure b changed) changed
+      | None -> node
+
+/// One edit.
+edit : Shape -> Int -> State -> Int -> State
+let edit shape n st _ =
+  let (v, r1) = below n st.rng
+  let (change, r2) =
+    if List.get v shape.leaves == Some true then
+      let (w, ra) = below 100 r1
+      let (h, rb) = below 30 ra
+      (Resize (1 + w) (1 + h), rb)
+    else
+      let (gap, ra) = below 4 r1
+      (Regap gap, ra)
+  let root = update change (path_to shape v []) st.root
+  let b = box root
+  { root = root; rng = r2; sum = (st.sum + b.width * 31 + b.height) % p }
+
+/// `d` plus the terms of `node` at `(x, y)` and of every node inside it.
+place : Int -> Int -> Int -> Node -> Int
+let rec place d x y node =
+  match node with
+  | Node b kids ->
+    let here = (d + x * 31 + y * 17 + b.width * 7 + b.height) % p
+    let visit (acc, along) kid =
+      let k = box kid
+      match b.axis with
+      | Row -> (place acc (x + b.pad + along) (y + b.pad) kid, along + k.width + b.gap)
+      | Column -> (place acc (x + b.pad) (y + b.pad + along) kid, along + k.height + b.gap)
+    let (total, _) = List.fold_left visit (here, 0) kids
+    total
+
+/// The answer for `seed nodes edits`.
+run : List Int -> String
+let run nums =
+  let assert [seed, n, edits] = nums as "the input is `seed nodes edits`"
+  let (rng, drawn) = List.map_accum seed draw (List.range 0 n)
+  let parents = List.map .parent drawn
+  let pending =
+    List.fold_left (attach drawn) OrderedMap.empty (List.reverse (List.range 0 n))
+  let assert Some [root] = OrderedMap.get (-1) pending as "one root"
+  let inner = List.fold_left (OrderedSet.insert _2 _1) OrderedSet.empty parents
+  let shape = {
+    parents = parents
+    ranks = ranks parents
+    leaves = List.map (fun i -> not (OrderedSet.member i inner)) (List.range 0 n)
+  }
+  let start = { root = root; rng = rng; sum = 0 }
+  let last = List.fold_left (edit shape n) start (List.range 0 edits)
+  "\{show last.sum} \{show (place 0 0 0 last.root)}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (run (String.split " " (String.trim text) |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

@@ -1,0 +1,203 @@
+/// render-layout, fast: structure of arrays. Fields that never change are
+/// immutable lists, the others mutable cells. A node's size and position
+/// take two cells each, at `2 * v + axis` (axis 0 is x and width, 1 is y
+/// and height), so rows and columns share one code path along the main axis
+/// `axis[v]`; the children are in CSR form, ordered by id.
+module App.Main exposing (main)
+
+/// The tree: the children of `v` are `kids[start[v] .. start[v + 1]]`, the
+/// root's parent is `-1`, and `w`, `h` are the leaf sizes.
+type alias Tree = {
+  parent : List Int
+  axis : List Int
+  pad : List Int
+  start : List Int
+  kids : List Int
+  gap : List (Ref Int)
+  w : List (Ref Int)
+  h : List (Ref Int)
+  size : List (Ref Int)
+}
+
+/// One node as drawn from the stream.
+type alias Drawn = { parent : Int; axis : Int; w : Int; h : Int; pad : Int; gap : Int }
+
+/// The checksum modulus.
+p : Int
+let p = 1000003
+
+/// The next minstd draw below `k`, by Schrage's method so it stays within
+/// 32 bits.
+below : Ref Int -> Int ->{} Int
+let below rng k =
+  let s = Ref.get rng
+  let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+  let next = if t > 0 then t else t + 2147483647
+  Ref.set rng next
+  next % k
+
+/// `n` fresh cells holding `value`.
+cells : Int -> Int ->{} List (Ref Int)
+let cells n value = List.map_effect (fun _ -> Ref.make value) (List.range 0 n)
+
+/// The value of cell `i`.
+at : List (Ref Int) -> Int ->{} Int
+let at cs i =
+  match List.get i cs with
+  | Some c -> Ref.get c
+  | None -> 0
+
+/// Sets cell `i` to `value`.
+put : List (Ref Int) -> Int -> Int ->{} Unit
+let put cs i value =
+  match List.get i cs with
+  | Some c -> Ref.set c value
+  | None -> ()
+
+/// Item `i` of an immutable list.
+get : List Int -> Int -> Int
+let get xs i = Option.with_default 0 (List.get i xs)
+
+/// Node `i`, drawn in the order of the task.
+draw : Ref Int -> Int ->{} Drawn
+let draw rng i =
+  let parent = if i > 0 then below rng i else -1
+  let axis = below rng 2
+  let w = 1 + below rng 100
+  let h = 1 + below rng 30
+  let pad = below rng 5
+  let gap = below rng 4
+  { parent = parent; axis = axis; w = w; h = h; pad = pad; gap = gap }
+
+/// The CSR start offsets and child ids for the parents of `n` nodes.
+children : List Int -> Int ->{} (List Int, List Int)
+let children parent n =
+  let count = cells (n + 1) 0
+  let mut i = 1
+  while i < n do
+    let q = get parent i + 1
+    put count q (at count q + 1)
+    i = i + 1
+  let mut v = 0
+  while v < n do
+    put count (v + 1) (at count (v + 1) + at count v)
+    v = v + 1
+  let start = List.map_effect (Ref.get _) count
+  let fill = List.map_effect (Ref.make _) start
+  let kids = cells (n - 1) 0
+  i = 1
+  while i < n do
+    let q = get parent i
+    let f = at fill q
+    put kids f i
+    put fill q (f + 1)
+    i = i + 1
+  (start, List.map_effect (Ref.get _) kids)
+
+/// Sets the size of `v` from its children's current sizes.
+measure : Tree -> Int ->{} Unit
+let measure t v =
+  let s = get t.start v
+  let e = get t.start (v + 1)
+  if s == e then {
+    put t.size (2 * v) (at t.w v)
+    put t.size (2 * v + 1) (at t.h v)
+  } else {
+    let a = get t.axis v
+    let mut main = 0
+    let mut cross = 0
+    let mut j = s
+    while j < e do
+      let c = get t.kids j
+      main = main + at t.size (2 * c + a)
+      cross = Int.max cross (at t.size (2 * c + 1 - a))
+      j = j + 1
+    let pad2 = 2 * get t.pad v
+    put t.size (2 * v + a) (pad2 + main + at t.gap v * (e - s - 1))
+    put t.size (2 * v + 1 - a) (pad2 + cross)
+  }
+
+/// Applies one edit and re-measures from the edited node up to the root.
+edit : Tree -> Ref Int -> Int ->{} Unit
+let edit t rng n =
+  let v = below rng n
+  if get t.start v == get t.start (v + 1) then {
+    put t.w v (1 + below rng 100)
+    put t.h v (1 + below rng 30)
+  } else put t.gap v (below rng 4)
+  let mut u = v
+  while u >= 0 do
+    measure t u
+    u = get t.parent u
+
+/// `D` over the positions of every node, placed top-down in id order.
+positions : Tree -> Int ->{} Int
+let positions t n =
+  let pos = cells (2 * n) 0
+  let mut v = 0
+  while v < n do
+    let a = get t.axis v
+    let pad = get t.pad v
+    let g = at t.gap v
+    let cross = at pos (2 * v + 1 - a) + pad
+    let mut along = at pos (2 * v + a) + pad
+    let mut j = get t.start v
+    let e = get t.start (v + 1)
+    while j < e do
+      let c = get t.kids j
+      put pos (2 * c + a) along
+      put pos (2 * c + 1 - a) cross
+      along = along + at t.size (2 * c + a) + g
+      j = j + 1
+    v = v + 1
+  let mut d = 0
+  v = 0
+  while v < n do
+    let x = at pos (2 * v)
+    let y = at pos (2 * v + 1)
+    d = (d + x * 31 + y * 17 + at t.size (2 * v) * 7 + at t.size (2 * v + 1)) % p
+    v = v + 1
+  d
+
+/// The answer for `seed nodes edits`.
+run : List Int ->{} String
+let run nums =
+  let assert [seed, n, edits] = nums as "the input is `seed nodes edits`"
+  let rng = Ref.make seed
+  let drawn = List.map_effect (draw rng) (List.range 0 n)
+  let parent = List.map .parent drawn
+  let (start, kids) = children parent n
+  let t = {
+    parent = parent
+    axis = List.map .axis drawn
+    pad = List.map .pad drawn
+    start = start
+    kids = kids
+    gap = List.map_effect (Ref.make _.gap) drawn
+    w = List.map_effect (Ref.make _.w) drawn
+    h = List.map_effect (Ref.make _.h) drawn
+    size = cells (2 * n) 0
+  }
+  // Parents have smaller ids than their children: decreasing ids is bottom-up.
+  let mut v = n - 1
+  while v >= 0 do
+    measure t v
+    v = v - 1
+  let mut s = 0
+  let mut e = 0
+  while e < edits do
+    edit t rng n
+    s = (s + at t.size 0 * 31 + at t.size 1) % p
+    e = e + 1
+  "\{show s} \{show (positions t n)}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (run (String.split " " (String.trim text) |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

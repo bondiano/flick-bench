@@ -1,0 +1,13 @@
+[package]
+name = "render-layout"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "render-layout-idiomatic"
+path = "idiomatic.rs"
+
+[[bin]]
+name = "render-layout-fast"
+path = "fast.rs"
