@@ -27,6 +27,10 @@ pub fn generate(task: &Task, scale: &str, out: &Path) -> Result<(), String> {
             format!("{line}\n")
         }
         "guard-grid" => guard_grid(int("seed")?, int("size")? as usize),
+        "disk-map" => disk_map(int("seed")?, int("len")? as usize),
+        "region-grid" => region_grid(int("seed")?, int("size")? as usize),
+        "maze" => maze(int("seed")?, int("size")? as usize),
+        "secrets" => secrets(int("seed")?, int("count")? as usize),
         other => return Err(format!("{}: unknown generator `{other}`", task.id)),
     };
     if let Some(dir) = out.parent() {
@@ -74,12 +78,7 @@ fn guard_grid(seed: u64, size: usize) -> String {
         }
     }
     cells[start] = b'^';
-    let mut text = String::with_capacity(n * (n + 1));
-    for row in cells.chunks(n) {
-        text.push_str(std::str::from_utf8(row).expect("ascii grid"));
-        text.push('\n');
-    }
-    text
+    rows(&cells, n)
 }
 
 /// The number of distinct cells of the walk and the cells of its last eight
@@ -115,5 +114,173 @@ fn walk(cells: &[u8], n: usize, start: usize) -> Option<(usize, Vec<usize>)> {
             (x, y) = (nx, ny);
             runs.last_mut().expect("a run").push(j);
         }
+    }
+}
+
+/// One line of `len` digits: even positions (files) `1..=9`, odd positions
+/// (free space) `0..=9`.
+fn disk_map(seed: u64, len: usize) -> String {
+    let mut rng = Minstd::new(seed);
+    let mut text: String = (0..len)
+        .map(|i| {
+            let d = if i % 2 == 0 {
+                1 + rng.below(9)
+            } else {
+                rng.below(10)
+            };
+            char::from(b'0' + d as u8)
+        })
+        .collect();
+    text.push('\n');
+    text
+}
+
+/// A square grid of uppercase letters in irregular regions: `size * size / 32`
+/// random seed cells with random letters grow by randomized flood fill (a
+/// random frontier cell claims its neighbours), so equal letters may touch and
+/// merge and some regions enclose others.
+fn region_grid(seed: u64, size: usize) -> String {
+    let mut rng = Minstd::new(seed);
+    let n = size;
+    let mut cells = vec![0u8; n * n];
+    let mut frontier: Vec<(usize, u8)> = (0..(n * n / 32).max(1))
+        .map(|_| {
+            (
+                rng.below((n * n) as u64) as usize,
+                b'A' + rng.below(26) as u8,
+            )
+        })
+        .collect();
+    while !frontier.is_empty() {
+        let (i, letter) = frontier.swap_remove(rng.below(frontier.len() as u64) as usize);
+        if cells[i] != 0 {
+            continue;
+        }
+        cells[i] = letter;
+        let (x, y) = (i % n, i / n);
+        if x > 0 {
+            frontier.push((i - 1, letter));
+        }
+        if x + 1 < n {
+            frontier.push((i + 1, letter));
+        }
+        if y > 0 {
+            frontier.push((i - n, letter));
+        }
+        if y + 1 < n {
+            frontier.push((i + n, letter));
+        }
+    }
+    rows(&cells, n)
+}
+
+/// A square maze of odd `size`: walls `#` around the border, corridors `.`,
+/// `S` in the bottom-left corner cell and `E` in the top-right one. A
+/// randomized depth-first search carves a perfect maze on the odd cells, then
+/// `size * size / 40` random interior walls between two corridors are removed,
+/// so several shortest paths may exist.
+fn maze(seed: u64, size: usize) -> String {
+    let mut rng = Minstd::new(seed);
+    let n = size | 1;
+    let mut cells = vec![b'#'; n * n];
+    let start = (n - 2) * n + 1;
+    cells[start] = b'.';
+    let mut stack = vec![start];
+    while let Some(&c) = stack.last() {
+        let (x, y) = (c % n, c / n);
+        let mut next = Vec::with_capacity(4);
+        if x >= 3 && cells[c - 2] == b'#' {
+            next.push(c - 2);
+        }
+        if x + 3 < n && cells[c + 2] == b'#' {
+            next.push(c + 2);
+        }
+        if y >= 3 && cells[c - 2 * n] == b'#' {
+            next.push(c - 2 * n);
+        }
+        if y + 3 < n && cells[c + 2 * n] == b'#' {
+            next.push(c + 2 * n);
+        }
+        if next.is_empty() {
+            stack.pop();
+            continue;
+        }
+        let d = next[rng.below(next.len() as u64) as usize];
+        cells[(c + d) / 2] = b'.';
+        cells[d] = b'.';
+        stack.push(d);
+    }
+    for _ in 0..n * n / 40 {
+        let (x, y) = (
+            1 + rng.below((n - 2) as u64) as usize,
+            1 + rng.below((n - 2) as u64) as usize,
+        );
+        let i = y * n + x;
+        let open = |j: usize| cells[j] == b'.';
+        if cells[i] == b'#' && ((open(i - 1) && open(i + 1)) || (open(i - n) && open(i + n))) {
+            cells[i] = b'.';
+        }
+    }
+    cells[start] = b'S';
+    cells[n + n - 2] = b'E';
+    rows(&cells, n)
+}
+
+/// `count` lines, each an initial secret in `1..2^24`.
+fn secrets(seed: u64, count: usize) -> String {
+    let mut rng = Minstd::new(seed);
+    (0..count)
+        .map(|_| format!("{}\n", 1 + rng.below((1 << 24) - 1)))
+        .collect()
+}
+
+fn rows(cells: &[u8], n: usize) -> String {
+    let mut text = String::with_capacity(n * (n + 1));
+    for row in cells.chunks(n) {
+        text.push_str(std::str::from_utf8(row).expect("ascii grid"));
+        text.push('\n');
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{disk_map, maze, region_grid, secrets};
+
+    #[test]
+    fn shapes() {
+        let d = disk_map(1, 101);
+        assert_eq!(d.trim_end().len(), 101);
+        assert!(d.trim_end().chars().step_by(2).all(|c| c != '0'));
+        let g = region_grid(1, 50);
+        assert_eq!(g.lines().count(), 50);
+        assert!(
+            g.lines()
+                .all(|l| l.len() == 50 && l.bytes().all(|b| b.is_ascii_uppercase()))
+        );
+        assert_eq!(secrets(1, 7).lines().count(), 7);
+    }
+
+    #[test]
+    fn maze_connects_start_to_end() {
+        let n = 41;
+        let m: Vec<u8> = maze(3, n).bytes().filter(|&b| b != b'\n').collect();
+        let (s, e) = (
+            m.iter().position(|&b| b == b'S').unwrap(),
+            m.iter().position(|&b| b == b'E').unwrap(),
+        );
+        let mut seen = vec![false; n * n];
+        let mut todo = vec![s];
+        seen[s] = true;
+        while let Some(c) = todo.pop() {
+            for d in [c - 1, c + 1, c - n, c + n] {
+                if m[d] != b'#' && !seen[d] {
+                    seen[d] = true;
+                    todo.push(d);
+                }
+            }
+        }
+        assert!(seen[e]);
+        assert!(m[..n].iter().all(|&b| b == b'#'));
     }
 }
