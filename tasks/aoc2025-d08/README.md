@@ -59,7 +59,8 @@ algorithm and are not allowed.
   array to sort in place, so it sorts a list of `Int64` keys with `List.sort`
   and keeps parents and sizes in lists of mutable cells. Its pass is a `for`
   over the sorted keys that idles after the last join, because on Go a
-  `List.get` on that `List Int64` does not compile.
+  `List.get` on that `List Int64` does not compile
+  ([flick-lang#1843](https://github.com/bondiano/flick-lang/issues/1843)).
 
 On JS, Flick's `Int64` is a `BigInt`, so both Flick levels pay for it there.
 

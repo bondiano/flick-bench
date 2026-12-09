@@ -21,7 +21,8 @@ let write cells i v =
   | None -> ()
 
 /// Element `i` of `cs`. A top-level function: on Go, a local closure
-/// converts a list argument on every call, which is O(n) per call.
+/// converts a list argument on every call, which is O(n) per call
+/// (flick-lang#1852).
 at : List Int -> Int -> Int
 let at cs i = Option.with_default 0 (List.get i cs)
 
@@ -86,7 +87,7 @@ let solve xs ys zs =
   let mut k = 0
   // a `for` that idles after the last join, not a `while` over
   // `List.get k keys`: on Go, `List.get` on the `List Int64` that
-  // `List.sort` returns does not compile (Flick 0.3.0 and main)
+  // `List.sort` returns does not compile (flick-lang#1843)
   for key <- keys do
     if circuits > 1 then {
       if k == n then part1 = top3 parent size n
