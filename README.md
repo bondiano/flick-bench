@@ -63,11 +63,16 @@ own inputs in `inputs/local/<task-id>.txt` (ignored by Git) and run
 - **Same machine.** Ratios are only computed within one job; across days,
   compare ratios, not milliseconds (hosted runners change CPU models).
 - **Startup is not subtracted.** Startup differs between a hello-world and a
-  real program; scales are chosen so Rust runs for at least ~300 ms.
-- **Scales.** `check` is tiny (correctness on every push). `bench`/`bench2`
-  give Rust at least ~300 ms. `small`/`small2` give Rust ~10–40 ms: the
-  Flick VM is still hundreds of times slower than Rust on some tasks and only
-  finishes there.
+  real program; where Rust finishes in a few milliseconds, its row is mostly
+  startup, which the ns-per-instruction slope below cancels for the VM.
+- **Scales.** `check` is tiny (correctness on every push). `bench` is the size
+  of a real puzzle input and `bench2` about twice its work. `small`/`small2`
+  are sized so the Flick VM interpreter, still thousands of times slower than
+  Rust, finishes the fast level in seconds.
+- **Timeouts.** A run that exceeds the timeout (300 s by default) is recorded
+  as `timeout`, a result rather than an error, and that implementation is not
+  run at the larger scales of the same invocation (scales run in the order
+  given). Only `check` fails on a timeout.
 - **ns per instruction.** For the Flick VM interpreter,
   `(CPU(small2) - CPU(small)) / (dispatched(small2) - dispatched(small))`
   (and the same for `bench`/`bench2`).

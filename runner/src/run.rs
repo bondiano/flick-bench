@@ -89,12 +89,15 @@ fn skipped(
     }
 }
 
+/// `earlier` holds the rows of scales already measured in this invocation: an
+/// implementation that timed out on one of them is not run again.
 pub fn run_task(
     root: &Path,
     task: &Task,
     tools: &Toolchains,
     opts: &Options,
     scale: &str,
+    earlier: &[Row],
 ) -> Vec<Row> {
     let input = task.input_path(root, scale);
     let expected = task.expected().get(scale).map(|s| normalize(s));
@@ -132,6 +135,22 @@ pub fn run_task(
                 ));
             } else if imp.variant == "vm-reference" && scale != "check" && !opts.all_variants {
                 continue;
+            } else if let Some(t) = earlier.iter().find(|r| {
+                r.status == "timeout"
+                    && r.task == task.id
+                    && r.lang == imp.lang
+                    && r.level == imp.level
+                    && r.variant == imp.variant
+                    && r.threads == threads
+            }) {
+                rows.push(skipped(
+                    task,
+                    scale,
+                    &imp,
+                    threads,
+                    "timeout",
+                    format!("timed out at scale {}", t.scale),
+                ));
             } else if imp.lang == "lua" && threads.is_some_and(|t| t > 1) {
                 rows.push(skipped(
                     task,

@@ -72,6 +72,8 @@ jobs:
       command: run
       scale: small,small2,bench,bench2
       tasks: ${{ matrix.task }}
+      # Only Flick depends on the Flick build; the release job measures the rest.
+      langs: ${{ matrix.flick == 'main' && 'rust,flick' || '' }}
 
   publish:
     needs: measure
