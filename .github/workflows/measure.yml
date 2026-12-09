@@ -40,7 +40,10 @@ jobs:
       - uses: actions/setup-java@v6
         continue-on-error: true
         with: { distribution: temurin, java-version: 21 }
+      # On Windows setup-ocaml puts Cygwin first on PATH, which shadows Git
+      # Bash and MSVC's link.exe for every later step: OCaml is skipped there.
       - uses: ocaml/setup-ocaml@v3
+        if: runner.os != 'Windows'
         continue-on-error: true
         with: { ocaml-compiler: "5.3" }
       - uses: erlef/setup-beam@v1

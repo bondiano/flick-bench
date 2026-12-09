@@ -13,7 +13,7 @@ if [ -z "${FLICK_SRC:-}" ]; then
   git -C "$src" fetch --quiet origin "$ref"
   git -C "$src" checkout --quiet --detach FETCH_HEAD
 fi
-exe=""; case "$(uname -s)" in MINGW*|MSYS*) exe=.exe ;; esac
+exe=""; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; esac
 (cd "$src" && cargo build --release --locked -p flick -p flick-vm --bin flick --bin flick-vm)
 cp "$src/target/release/flick$exe" "$src/target/release/flick-vm$exe" "$out/bin/"
 cp -R "$src/packages" "$out/packages"

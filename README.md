@@ -84,7 +84,8 @@ own inputs in `inputs/local/<task-id>.txt` (ignored by Git) and run
 `bench.yml` measures on GitHub-hosted runners (Linux x64 and arm64, macOS
 arm64, Windows x64), for the latest Flick release and for Flick `main`, and
 commits the JSON to the `results` branch. The dashboard on GitHub Pages
-renders it.
+renders it. OCaml is not measured on Windows: `setup-ocaml` puts Cygwin first
+on `PATH`, which breaks the other toolchains there.
 
 ## License
 

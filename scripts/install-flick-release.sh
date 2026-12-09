@@ -10,8 +10,8 @@ case "$(uname -s)-$(uname -m)" in
   Linux-aarch64) target=aarch64-unknown-linux-gnu ext=tar.gz ;;
   Darwin-arm64) target=aarch64-apple-darwin ext=tar.gz ;;
   Darwin-x86_64) target=x86_64-apple-darwin ext=tar.gz ;;
-  MINGW*-x86_64|MSYS*-x86_64) target=x86_64-pc-windows-msvc ext=zip ;;
-  MINGW*-aarch64|MSYS*-aarch64) target=aarch64-pc-windows-msvc ext=zip ;;
+  MINGW*-x86_64|MSYS*-x86_64|CYGWIN*-x86_64) target=x86_64-pc-windows-msvc ext=zip ;;
+  MINGW*-aarch64|MSYS*-aarch64|CYGWIN*-aarch64) target=aarch64-pc-windows-msvc ext=zip ;;
   *) echo "unsupported platform $(uname -s)-$(uname -m)" >&2; exit 1 ;;
 esac
 dir=$PWD/.flick/release

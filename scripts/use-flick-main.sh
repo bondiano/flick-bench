@@ -4,7 +4,7 @@
 # to GITHUB_ENV when it is set, and installs its JS runtime.
 set -euo pipefail
 out=$PWD/.flick/main
-exe=""; case "$(uname -s)" in MINGW*|MSYS*) exe=.exe ;; esac
+exe=""; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; esac
 npm install --no-save --silent "$out"/flick-lang-runtime-*.tgz
 chmod +x "$out/bin/"* 2>/dev/null || true
 lines=(
