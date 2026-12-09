@@ -1,0 +1,13 @@
+id = "aoc2024-d20"
+class = "aoc"
+title = "Race track shortcuts"
+source = "https://adventofcode.com/2024/day/20"
+generator = "track"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { seed = 49, size = 21 }
+bench = { seed = 1, size = 251 }
+bench2 = { seed = 1, size = 369 }
+small = { seed = 1, size = 101 }
+small2 = { seed = 1, size = 141 }

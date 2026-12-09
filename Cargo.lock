@@ -23,6 +23,10 @@ name = "aoc2024-d16"
 version = "0.0.0"
 
 [[package]]
+name = "aoc2024-d20"
+version = "0.0.0"
+
+[[package]]
 name = "aoc2024-d22"
 version = "0.0.0"
 

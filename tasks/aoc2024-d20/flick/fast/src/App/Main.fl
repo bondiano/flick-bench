@@ -1,0 +1,118 @@
+/// aoc2024-d20, fast: one cell per grid position, indexed by `y * W + x` on
+/// the grid surrounded by a margin of 20 wall cells (`W` is the width plus
+/// 40), so no diamond leaves the array. A wall holds `-1`. The walk sets the
+/// distances in mutable cells; the scans read a frozen `List Int` of them
+/// with precomputed diamond offsets.
+module App.Main exposing (main)
+
+/// The largest shortcut radius, and the width of the wall margin.
+margin : Int
+let margin = 20
+
+/// The distance of a track cell the walk has not reached yet.
+unseen : Int
+let unseen = 2147483647
+
+/// The bordered grid: one distance cell per position, the width, the start
+/// and the end.
+type alias Grid = { cells : List (Ref Int); width : Int; start : Int; finish : Int }
+
+/// The bordered grid of the input text, whose lines all end with `\n`.
+parse : String ->{} Grid
+let parse text =
+  let n = Option.with_default 0 (String.index_of "\n" text)
+  let h = String.length text / (n + 1)
+  let width = n + 2 * margin
+  // the initial distance of bordered position `i`
+  let initial i =
+    let (x, y) = (i % width - margin, i / width - margin)
+    if x < 0 || y < 0 || x >= n || y >= h then
+      -1
+    else if String.char_code_at (y * (n + 1) + x) text == Some 35 then
+      -1
+    else
+      unseen
+  // the bordered position of text offset `c`
+  let bordered c = (c / (n + 1) + margin) * width + c % (n + 1) + margin
+  {
+    cells = List.map_effect (fun i -> Ref.make (initial i)) (List.range 0 (width * (h + 2 * margin)))
+    width = width
+    start = bordered (Option.with_default 0 (String.index_of "S" text))
+    finish = bordered (Option.with_default 0 (String.index_of "E" text))
+  }
+
+/// The value of cell `i`.
+at : List (Ref Int) -> Int ->{} Int
+let at cs i =
+  match List.get i cs with
+  | Some c -> Ref.get c
+  | None -> -1
+
+/// Sets cell `i` to `value`.
+put : List (Ref Int) -> Int -> Int ->{} Unit
+let put cs i value =
+  match List.get i cs with
+  | Some c -> Ref.set c value
+  | None -> ()
+
+/// The distance of every position (`-1` for walls), by one walk from the
+/// start to the end: the track has no branches, so exactly one neighbour of
+/// a cell is still unseen.
+distances : Grid ->{} List Int
+let distances g =
+  let steps = [1, g.width, -1, -g.width]
+  let mut cell = g.start
+  let mut d = 0
+  put g.cells cell 0
+  while cell != g.finish do
+    let mut next = cell
+    for s <- steps do if at g.cells (cell + s) == unseen then next = cell + s
+    d = d + 1
+    put g.cells next d
+    cell = next
+  List.map_effect Ref.get g.cells
+
+/// The index offsets `dy * width + dx` of the diamond of `radius`, with
+/// their distances `|dx| + |dy|`.
+diamond : Int -> Int -> List (Int, Int)
+let diamond width radius =
+  let row dy =
+    let rest = radius - Int.abs dy
+    List.map (dy * width + _1, Int.abs _1 + Int.abs dy) (List.range (-rest) (rest + 1))
+  List.flat_map row (List.range (-radius) (radius + 1))
+
+/// The number of shortcuts of at most `radius` steps that save at least 100
+/// steps; a wall holds `-1`, so it never saves enough.
+shortcuts : List Int -> Int -> Int ->{} Int
+let shortcuts dists width radius =
+  let offsets = diamond width radius
+  let mut count = 0
+  let mut a = 0
+  for here <- dists do {
+    if here >= 0 then {
+      let least = here + 100
+      for (o, d) <- offsets do
+        match List.get (a + o) dists with
+        | Some there when there - d >= least -> count = count + 1
+        | _ -> ()
+    }
+    a = a + 1
+  }
+  count
+
+/// `<part1> <part2>` for the grid.
+solve : Grid ->{} String
+let solve g =
+  let dists = distances g
+  "\{show (shortcuts dists g.width 2)} \{show (shortcuts dists g.width 20)}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve (parse text))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

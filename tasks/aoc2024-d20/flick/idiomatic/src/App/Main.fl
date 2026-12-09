@@ -1,0 +1,80 @@
+/// aoc2024-d20, idiomatic: a persistent map from track cells
+/// (`y * width + x`) to their distance from the start, and a scan of the
+/// diamond around every track cell.
+///
+/// The map is an `OrderedMap`, not a `HashMap`: on the VM target of Flick
+/// 0.3.0 a `HashMap` insert or lookup is linear in the map's size (#1835).
+module App.Main exposing (main)
+
+import OrderedMap exposing (OrderedMap)
+
+/// The distance from the start of each track cell.
+type alias Dists = OrderedMap Int Int
+
+/// The puzzle: whether each cell (`y * width + x`) is track, the width, the
+/// start and the end cell.
+type alias Grid = { track : List Bool; width : Int; start : Int; finish : Int }
+
+/// The grid of the input lines.
+parse : String -> Grid
+let parse text =
+  let rows = List.filter String.is_non_empty (String.lines text)
+  let cells = List.flat_map String.chars rows
+  {
+    track = List.map (!= "#") cells
+    width = Option.with_default "" (List.head rows) |> String.length
+    start = Option.with_default 0 (List.find_index (== "S") cells)
+    finish = Option.with_default 0 (List.find_index (== "E") cells)
+  }
+
+/// The distance of every track cell, by one walk from the start to the end.
+distances : Grid -> Dists
+let distances grid =
+  go : Int -> Int -> Int -> Dists -> Dists
+  let rec go prev cell d dists =
+    let seen = OrderedMap.insert cell d dists
+    let ahead p = p != prev && List.get p grid.track == Some true
+    let neighbours = [cell + 1, cell + grid.width, cell - 1, cell - grid.width]
+    match List.find ahead neighbours with
+    | Some next when cell != grid.finish -> go cell next (d + 1) seen
+    | _ -> seen
+  go (-1) grid.start 0 OrderedMap.empty
+
+/// The number of shortcuts of at most `radius` steps that save at least 100
+/// steps.
+shortcuts : Int -> Dists -> Int -> Int
+let shortcuts width dists radius =
+  // whether the shortcut from (x, y) at distance `here` by (dx, dy) saves enough
+  let saves x y here dy dx =
+    let nx = x + dx
+    if nx < 0 || nx >= width then
+      false
+    else
+      match OrderedMap.get ((y + dy) * width + nx) dists with
+      | Some there -> there - here - (Int.abs dx + Int.abs dy) >= 100
+      | None -> false
+  let around total (cell, here) =
+    let x = cell % width
+    let y = cell / width
+    let row n dy =
+      let rest = radius - Int.abs dy
+      n + List.length (List.filter (saves x y here dy) (List.range (-rest) (rest + 1)))
+    List.range (-radius) (radius + 1) |> List.fold_left row total
+  OrderedMap.to_seq dists |> Seq.fold around 0
+
+/// `<part1> <part2>` for the grid.
+solve : Grid -> String
+let solve grid =
+  let dists = distances grid
+  "\{show (shortcuts grid.width dists 2)} \{show (shortcuts grid.width dists 20)}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve (parse text))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}
