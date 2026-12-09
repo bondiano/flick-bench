@@ -4,7 +4,8 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const fmt = (ms) => (ms == null ? "—" : ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${ms.toFixed(1)} ms`);
-const headline = (r) => (r.threads != null ? r.min_wall_ms : r.min_cpu_ms);
+// Windows counts CPU time in 15.6 ms ticks (`cpu_coarse`): use wall time there.
+const headline = (r) => (r.threads != null || r.runs?.some((s) => s.cpu_coarse) ? r.min_wall_ms : r.min_cpu_ms);
 const good = (r) => r.status === "ok" || r.status === "unverified";
 const implKey = (r) => (r.lang === "rust" || r.variant === "default" ? r.lang : `${r.lang} ${r.variant}`);
 const geomean = (xs) => Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length);

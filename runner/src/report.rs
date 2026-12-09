@@ -141,7 +141,8 @@ pub fn ns_per_instr(rows: &[Row]) -> BTreeMap<String, f64> {
 }
 
 fn headline(r: &Row) -> Option<f64> {
-    if r.threads.is_some() {
+    // Windows counts CPU time in 15.6 ms ticks: below a second that is noise.
+    if r.threads.is_some() || r.runs.iter().any(|s| s.cpu_coarse) {
         r.min_wall_ms
     } else {
         r.min_cpu_ms
