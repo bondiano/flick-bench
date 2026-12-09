@@ -1,0 +1,13 @@
+id = "aoc2024-d09"
+class = "aoc"
+title = "Disk compaction"
+source = "https://adventofcode.com/2024/day/9"
+generator = "disk-map"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { seed = 1, len = 199 }
+bench = { seed = 1, len = 19999 }
+bench2 = { seed = 1, len = 29999 }
+small = { seed = 1, len = 9999 }
+small2 = { seed = 1, len = 14999 }

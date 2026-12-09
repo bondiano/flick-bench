@@ -1,0 +1,150 @@
+/// aoc2024-d09, fast: part 1 runs two pointers over the flat list of block
+/// file numbers (`-1` for free). Part 2 keeps nine binary min-heaps of gap
+/// starts in one preallocated list of mutable cells: heap `k` holds the gaps
+/// of length `k` in cells `(k - 1) * cap ..< (k - 1) * cap + size_k`.
+/// Checksums are `Int64`; positions, lengths and file numbers are `Int`.
+module App.Main exposing (main)
+
+/// The heap cells, the size of each heap and the capacity of one heap.
+type alias Heaps = { cells : List (Ref Int); sizes : List (Ref Int); cap : Int }
+
+/// The value of cell `i`.
+read : List (Ref Int) -> Int ->{} Int
+let read cells i =
+  match List.get i cells with
+  | Some c -> Ref.get c
+  | None -> 0
+
+/// Sets cell `i` to `v`.
+write : List (Ref Int) -> Int -> Int ->{} Unit
+let write cells i v =
+  match List.get i cells with
+  | Some c -> Ref.set c v
+  | None -> ()
+
+/// Pushes start `v` into heap `k`.
+push : Heaps -> Int -> Int ->{} Unit
+let push h k v =
+  let base = (k - 1) * h.cap
+  let mut j = read h.sizes k
+  write h.sizes k (j + 1)
+  while j > 0 && read h.cells (base + (j - 1) / 2) > v do
+    let parent = (j - 1) / 2
+    write h.cells (base + j) (read h.cells (base + parent))
+    j = parent
+  write h.cells (base + j) v
+
+/// Removes the smallest start of heap `k`, which is not empty.
+pop : Heaps -> Int ->{} Unit
+let pop h k =
+  let base = (k - 1) * h.cap
+  let n = read h.sizes k - 1
+  write h.sizes k n
+  let v = read h.cells (base + n)
+  let mut j = 0
+  let mut moving = true
+  while moving do
+    let c = 2 * j + 1
+    if c >= n then
+      moving = false
+    else
+      let a = read h.cells (base + c)
+      let (child, cv) =
+        if c + 1 < n then
+          let b = read h.cells (base + c + 1)
+          if b < a then (c + 1, b) else (c, a)
+        else
+          (c, a)
+      if cv < v then {
+        write h.cells (base + j) cv
+        j = child
+      } else
+        moving = false
+  write h.cells (base + j) v
+
+/// The checksum after moving single blocks.
+compact_blocks : List Int -> Int ->{} Int64
+let compact_blocks blocks total =
+  let mut sum = 0i64
+  let mut left = 0
+  let mut right = total
+  while left < right do
+    let id = Option.with_default (-1) (List.get left blocks)
+    if id >= 0 then
+      sum = sum + Int64.from_int left * Int64.from_int id
+    else {
+      right = right - 1
+      while right > left && Option.with_default (-1) (List.get right blocks) < 0 do
+        right = right - 1
+      if right > left then
+        sum = sum + Int64.from_int left * Int64.from_int (Option.with_default 0 (List.get right blocks))
+    }
+    left = left + 1
+  sum
+
+/// The checksum after moving whole files.
+compact_files : List Int -> Int ->{} Int64
+let compact_files digits total =
+  let n = List.length digits
+  let cap = n / 2 + 1
+  let h = {
+    cells = List.map_effect (fun _ -> Ref.make 0) (List.range 0 (9 * cap))
+    sizes = List.map_effect (fun _ -> Ref.make 0) (List.range 0 10)
+    cap = cap
+  }
+  let mut pos = 0
+  let mut i = 0
+  for d <- digits do
+    if i % 2 == 1 && d > 0 then push h d pos
+    pos = pos + d
+    i = i + 1
+  let mut sum = 0i64
+  let mut end = total
+  i = n - 1
+  while i >= 0 do
+    let len = Option.with_default 0 (List.get i digits)
+    let start = end - len
+    if i % 2 == 0 then {
+      let mut best = start
+      let mut best_k = 0
+      let mut k = len
+      while k <= 9 do
+        if read h.sizes k > 0 then {
+          let top = read h.cells ((k - 1) * cap)
+          if top < best then {
+            best = top
+            best_k = k
+          }
+        }
+        k = k + 1
+      if best_k > 0 then {
+        pop h best_k
+        if best_k > len then push h (best_k - len) (best + len)
+      }
+      sum = sum + Int64.from_int (i / 2) * Int64.from_int (len * best + len * (len - 1) / 2)
+    }
+    end = start
+    i = i - 1
+  sum
+
+/// `<part1> <part2>` for the disk map.
+solve : String ->{} String
+let solve text =
+  let n = Option.with_default (String.length text) (String.index_of "\n" text)
+  let digits = List.map (fun i -> Option.with_default 48 (String.char_code_at i text) - 48) (List.range 0 n)
+  let blocks =
+    List.map_indexed (fun i d -> List.repeat d (if i % 2 == 0 then i / 2 else -1)) digits
+    |> List.concat
+  let total = List.length blocks
+  "\{show (compact_blocks blocks total)} \{show (compact_files digits total)}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

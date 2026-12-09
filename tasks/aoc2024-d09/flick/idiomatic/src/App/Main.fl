@@ -1,0 +1,90 @@
+/// aoc2024-d09, idiomatic: part 1 merges the expanded block list, read left
+/// to right, with its file blocks read right to left; part 2 keeps the
+/// non-empty gaps in a persistent ordered map from start to length and finds
+/// each file's gap by a linear search from the left. Checksums are `Int64`;
+/// positions, lengths and file numbers are `Int`.
+///
+/// The gaps are not a `List`: on the VM `List.set` rebuilds the whole list
+/// with a closure call per element, and `List.find_index` costs `O(n)` even
+/// when the first element matches.
+module App.Main exposing (main)
+
+import OrderedMap exposing (OrderedMap)
+
+/// A run of blocks.
+type alias Span = { start : Int; len : Int }
+
+/// What part 2 carries from file to file: the gaps (start to length), the
+/// checksum so far and the number of the next file.
+type alias Moves = { gaps : OrderedMap Int Int; sum : Int64; id : Int }
+
+/// The digits of the disk map.
+parse : String -> List Int
+let parse text = String.trim text |> String.chars |> List.filter_map Int.parse
+
+/// `id * p` added to `sum`.
+add : Int64 -> Int -> Int -> Int64
+let add sum id p = sum + Int64.from_int id * Int64.from_int p
+
+/// The checksum after moving single blocks: position `p` keeps its block
+/// when it holds a file and otherwise takes the next file block from the
+/// right, until every file block is placed.
+compact_blocks : List Int -> Int64
+let compact_blocks digits =
+  let blocks =
+    List.map_indexed (fun i d -> List.repeat d (if i % 2 == 0 then i / 2 else -1)) digits
+    |> List.concat
+  let from_right = List.reverse (List.filter (>= 0) blocks)
+  let step (p, k, sum) b =
+    if b >= 0 then
+      (p + 1, k, add sum b p)
+    else
+      (p + 1, k + 1, add sum (Option.with_default 0 (List.get k from_right)) p)
+  let (_, _, sum) = List.fold_left step (0, 0, 0i64) (List.take (List.length from_right) blocks)
+  sum
+
+/// `moves` after file `file` (number `moves.id`) has moved into the
+/// leftmost gap before it that fits, if there is one.
+place : Moves -> Span -> Moves
+let place moves file =
+  let fit =
+    OrderedMap.to_seq moves.gaps
+    |> Seq.find (fun (start, len) -> start >= file.start || len >= file.len)
+  let (start, gaps) =
+    match fit with
+    | Some (start, len) when start < file.start ->
+      let rest = OrderedMap.remove start moves.gaps
+      let left = len - file.len
+      (start, if left > 0 then OrderedMap.insert (start + file.len) left rest else rest)
+    | _ -> (file.start, moves.gaps)
+  let blocks = file.len * start + file.len * (file.len - 1) / 2
+  { gaps = gaps; sum = add moves.sum moves.id blocks; id = moves.id - 1 }
+
+/// The checksum after moving whole files.
+compact_files : List Int -> Int64
+let compact_files digits =
+  let (_, spans) = List.map_accum 0 (_1 + _2, { start = _1; len = _2 }) digits
+  let indexed = List.map_indexed (fun i s -> (i % 2, s)) spans
+  let files = List.filter_map (fun (odd, s) -> if odd == 0 then Some s else None) indexed
+  let gaps =
+    List.filter (fun (odd, s) -> odd == 1 && s.len > 0) indexed
+    |> List.fold_left (fun m (_, s) -> OrderedMap.insert s.start s.len m) OrderedMap.empty
+  let start = { gaps = gaps; sum = 0i64; id = List.length files - 1 }
+  (List.fold_left place start (List.reverse files)).sum
+
+/// `<part1> <part2>` for the disk map.
+solve : String -> String
+let solve text =
+  let digits = parse text
+  "\{show (compact_blocks digits)} \{show (compact_files digits)}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}
