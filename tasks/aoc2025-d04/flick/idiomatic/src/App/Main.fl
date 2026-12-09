@@ -1,0 +1,76 @@
+/// aoc2025-d04, idiomatic: the rolls as a persistent set of positions
+/// (`y * width + x`), a persistent map from roll to its number of
+/// neighbouring rolls and a worklist of rolls to remove.
+///
+/// The set and map are an `OrderedSet` and an `OrderedMap`, not a
+/// `HashSet` and a `HashMap`: on the VM target a hashed insert or lookup is
+/// linear in the collection's size (#1835). The worklist is a stack type of
+/// its own because pushing onto a `List` copies it.
+module App.Main exposing (main)
+
+import OrderedMap exposing (OrderedMap)
+import OrderedSet exposing (OrderedSet)
+
+/// The width and height of the grid.
+type alias Size = { width : Int; height : Int }
+
+/// Rolls still to remove, the most recent first.
+type Stack = Empty | Push Int Stack
+
+offsets : List (Int, Int)
+let offsets = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]
+
+/// The rolls among the up to eight cells around `p`.
+near : Size -> OrderedSet Int -> Int -> List Int
+let near size rolls p =
+  let x = p % size.width
+  let y = p / size.width
+  offsets
+  |> List.filter (fun (dx, dy) -> x + dx >= 0 && y + dy >= 0 && x + dx < size.width && y + dy < size.height)
+  |> List.map (fun (dx, dy) -> (y + dy) * size.width + x + dx)
+  |> List.filter (OrderedSet.member _ rolls)
+
+/// Lowers the count of roll `n` by one: the counts, and the stack with `n`
+/// pushed when its count drops below 4.
+lower : (OrderedMap Int Int, Stack) -> Int -> (OrderedMap Int Int, Stack)
+let lower (counts, stack) n =
+  let c = Option.with_default 0 (OrderedMap.get n counts) - 1
+  (OrderedMap.insert n c counts, if c == 3 then Push n stack else stack)
+
+/// Removes the rolls on the stack and those that become accessible: how
+/// many were removed, added to `removed`.
+drain : Size -> OrderedSet Int -> OrderedMap Int Int -> Stack -> Int -> Int
+let rec drain size rolls counts stack removed =
+  match stack with
+  | Empty -> removed
+  | Push p rest ->
+    let left = OrderedSet.remove p rolls
+    let (lowered, next) = List.fold_left lower (counts, rest) (near size left p)
+    drain size left lowered next (removed + 1)
+
+/// `<part1> <part2>` for the input text.
+solve : String -> String
+let solve text =
+  let rows = List.filter String.is_non_empty (String.lines text)
+  let size = {
+    width = Option.with_default "" (List.head rows) |> String.length
+    height = List.length rows
+  }
+  let cells = List.flat_map String.chars rows
+  let positions = List.range 0 (size.width * size.height) |> List.filter (fun p -> List.get p cells == Some "@")
+  let rolls = List.fold_left (OrderedSet.insert _2 _1) OrderedSet.empty positions
+  let counts = List.fold_left (fun m p -> OrderedMap.insert p (List.length (near size rolls p)) m) OrderedMap.empty positions
+  let accessible = List.filter (fun p -> Option.with_default 0 (OrderedMap.get p counts) < 4) positions
+  let removed = drain size rolls counts (List.fold_left (Push _2 _1) Empty accessible) 0
+  "\{show (List.length accessible)} \{show removed}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}
