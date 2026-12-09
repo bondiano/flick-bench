@@ -1,0 +1,127 @@
+/// aoc2025-d08, fast: every pair packed into one `Int64` key (the squared
+/// distance shifted left by 22 bits, then `i` and `j` in 11 bits each) in one
+/// flat list sorted by `List.sort` (Flick has no mutable array to sort in
+/// place), and a union-find in flat lists of mutable parent and size cells.
+module App.Main exposing (main)
+
+import Int64
+
+/// The value of cell `i`.
+read : List (Ref Int) -> Int ->{} Int
+let read cells i =
+  match List.get i cells with
+  | Some c -> Ref.get c
+  | None -> 0
+
+/// Sets cell `i` to `v`.
+write : List (Ref Int) -> Int -> Int ->{} Unit
+let write cells i v =
+  match List.get i cells with
+  | Some c -> Ref.set c v
+  | None -> ()
+
+/// Element `i` of `cs`. A top-level function: on Go, a local closure
+/// converts a list argument on every call, which is O(n) per call.
+at : List Int -> Int -> Int
+let at cs i = Option.with_default 0 (List.get i cs)
+
+/// The root of box `i`, compressing its path.
+find : List (Ref Int) -> Int ->{} Int
+let find parent i =
+  let mut root = i
+  while read parent root != root do
+    root = read parent root
+  let mut j = i
+  while j != root do
+    let next = read parent j
+    write parent j root
+    j = next
+  root
+
+/// The product of the sizes of the three largest circuits of `n` boxes.
+top3 : List (Ref Int) -> List (Ref Int) -> Int ->{} Int
+let top3 parent size n =
+  let mut t1 = 0
+  let mut t2 = 0
+  let mut t3 = 0
+  let mut r = 0
+  while r < n do
+    if read parent r == r then {
+      let s = read size r
+      if s > t1 then {
+        t3 = t2
+        t2 = t1
+        t1 = s
+      } else if s > t2 then {
+        t3 = t2
+        t2 = s
+      } else if s > t3 then
+        t3 = s
+    }
+    r = r + 1
+  t1 * t2 * t3
+
+/// `<part1> <part2>` for the boxes with coordinates `xs`, `ys` and `zs`.
+solve : List Int -> List Int -> List Int ->{} String
+let solve xs ys zs =
+  let n = List.length xs
+  let keys =
+    List.range 0 n
+    |> List.flat_map (fun i ->
+      let (x, y, z) = (at xs i, at ys i, at zs i)
+      List.range (i + 1) n
+      |> List.map (fun j ->
+        let dx = Int64.from_int (x - at xs j)
+        let dy = Int64.from_int (y - at ys j)
+        let dz = Int64.from_int (z - at zs j)
+        Int64.shift_left (dx * dx + dy * dy + dz * dz) 22 + Int64.from_int (i * 2048 + j)
+      )
+    )
+    |> List.sort
+  let parent = List.map_effect (Ref.make _) (List.range 0 n)
+  let size = List.map_effect (fun _ -> Ref.make 1) (List.range 0 n)
+  let mut circuits = n
+  let mut part1 = 0
+  let mut part2 = 0i64
+  let mut k = 0
+  // a `for` that idles after the last join, not a `while` over
+  // `List.get k keys`: on Go, `List.get` on the `List Int64` that
+  // `List.sort` returns does not compile (Flick 0.3.0 and main)
+  for key <- keys do
+    if circuits > 1 then {
+      if k == n then part1 = top3 parent size n
+      let low = Int32.wrapping_from_int64 (Int64.bit_and key 4194303i64)
+      let (i, j) = (low / 2048, low % 2048)
+      let (a, b) = (find parent i, find parent j)
+      if a != b then {
+        let (big, small) = if read size a >= read size b then (a, b) else (b, a)
+        write parent small big
+        write size big (read size big + read size small)
+        circuits = circuits - 1
+        if circuits == 1 then part2 = Int64.from_int (at xs i) * Int64.from_int (at xs j)
+      }
+      k = k + 1
+    }
+  "\{show part1} \{show part2}"
+
+/// The coordinates of the lines `x,y,z` of `text`, as three lists.
+parse : String -> (List Int, List Int, List Int)
+let parse text =
+  let coords =
+    String.lines text
+    |> List.filter String.is_non_empty
+    |> List.map (fun line -> List.map (fun s -> Option.with_default 0 (Int.parse s)) (String.split "," line))
+  let pick c = List.map (fun p -> Option.with_default 0 (List.get c p)) coords
+  (pick 0, pick 1, pick 2)
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    let (xs, ys, zs) = parse text
+    Platform.stdout_line (solve xs ys zs)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

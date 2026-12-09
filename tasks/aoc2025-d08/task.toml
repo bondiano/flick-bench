@@ -1,0 +1,13 @@
+id = "aoc2025-d08"
+class = "aoc"
+title = "Junction box circuits"
+source = "https://adventofcode.com/2025/day/8"
+generator = "points3d"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { seed = 1, count = 40, max = 100000 }
+bench = { seed = 1, count = 1000, max = 100000 }
+bench2 = { seed = 1, count = 1414, max = 100000 }
+small = { seed = 1, count = 150, max = 100000 }
+small2 = { seed = 1, count = 210, max = 100000 }
