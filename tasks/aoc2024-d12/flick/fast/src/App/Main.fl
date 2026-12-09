@@ -1,0 +1,115 @@
+/// aoc2024-d12, fast: the input bytes as one list of mutable cells indexed
+/// like the text, `y * (W + 1) + x`. The newline column and reads outside
+/// the list (which give a spare empty cell) act as the border, so neighbours
+/// need no bounds checks. A cell holds its letter code, plus 128 once the
+/// flood fill has reached it, so one read tells whether a neighbour is in
+/// the region and whether it is new. The stack is a type of its own: there
+/// is no mutable array to preallocate, and a stack in a list of mutable
+/// cells, which costs a lookup per push and pop, is slower on every target.
+module App.Main exposing (main)
+
+/// The cells, the stride `W + 1` and the empty cell that reads outside the
+/// list give.
+type alias Grid = { cells : List (Ref Int); stride : Int; spare : Ref Int }
+
+/// Cells still to visit, the most recent first.
+type Stack = Empty | Push Int Stack
+
+/// What a region adds up to: its cells, its pairs of adjacent cells (each
+/// counted from both sides) and its corners.
+type alias Region = { area : Int; same : Int; corners : Int }
+
+/// The mutable cell at `i`.
+cell : Grid -> Int -> Ref Int
+let cell g i = Option.with_default g.spare (List.get i g.cells)
+
+/// How many of the four sides are in the region.
+inside : Bool -> Bool -> Bool -> Bool -> Int
+let inside bn be bs bw =
+  let mut k = 0
+  if bn then k = k + 1
+  if be then k = k + 1
+  if bs then k = k + 1
+  if bw then k = k + 1
+  k
+
+/// 1 for a corner of the region of letter `c` on a diagonal: outer when
+/// both sides towards it (`a` and `b` tell whether they are in the region)
+/// leave the region, inner when both stay and the diagonal cell `d` leaves.
+corner : Grid -> Int -> Bool -> Bool -> Int ->{} Int
+let corner g c a b d = if a == b && (not a || Ref.get (cell g d) % 128 != c) then 1 else 0
+
+/// The stack with neighbour `j` pushed and marked when its value `v` is
+/// `c`: in the region and not yet reached.
+visit : Ref Int -> Int -> Int -> Int -> Stack ->{} Stack
+let visit r v c j stack =
+  if v == c then {
+    Ref.set r (c + 128)
+    Push j stack
+  } else
+    stack
+
+/// Pops cells of the region of letter `c` until the stack is empty.
+fill : Grid -> Int -> Stack -> Region ->{} Region
+let rec fill g c stack r =
+  match stack with
+  | Empty -> r
+  | Push i rest ->
+    let n = i - g.stride
+    let s = i + g.stride
+    let rn = cell g n
+    let re = cell g (i + 1)
+    let rs = cell g s
+    let rw = cell g (i - 1)
+    let vn = Ref.get rn
+    let ve = Ref.get re
+    let vs = Ref.get rs
+    let vw = Ref.get rw
+    let bn = vn % 128 == c
+    let be = ve % 128 == c
+    let bs = vs % 128 == c
+    let bw = vw % 128 == c
+    let k =
+      corner g c bn be (n + 1)
+        + corner g c be bs (s + 1)
+        + corner g c bs bw (s - 1)
+        + corner g c bw bn (n - 1)
+    let next =
+      visit rw vw c (i - 1) (visit rs vs c s (visit re ve c (i + 1) (visit rn vn c n rest)))
+    fill g c next {
+      area = r.area + 1
+      same = r.same + inside bn be bs bw
+      corners = r.corners + k
+    }
+
+/// `<part1> <part2>` for the input text, whose lines all end with `\n`.
+solve : String ->{} String
+let solve text =
+  let g = {
+    cells = List.map_effect Ref.make (Bytes.from_string text)
+    stride = Option.with_default 0 (String.index_of "\n" text) + 1
+    spare = Ref.make 0
+  }
+  let mut price = 0
+  let mut discounted = 0
+  for start <- List.range 0 (List.length g.cells) do
+    let first = cell g start
+    let c = Ref.get first
+    if c > 64 && c < 128 then {
+      Ref.set first (c + 128)
+      let r = fill g c (Push start Empty) { area = 0; same = 0; corners = 0 }
+      price = price + r.area * (4 * r.area - r.same)
+      discounted = discounted + r.area * r.corners
+    }
+  "\{show price} \{show discounted}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

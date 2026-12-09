@@ -1,0 +1,108 @@
+/// aoc2024-d12, idiomatic: the grid as a list of letters indexed by
+/// `y * width + x`, a persistent set of visited cells and a flood fill per
+/// region that pops cells off a stack.
+///
+/// The set is an `OrderedSet`, not a `HashSet`: on the VM target a
+/// `HashSet` insert is linear in the set's size (Flick 0.3.0 and main). The
+/// stack is a type of its own because pushing onto a `List` copies it.
+module App.Main exposing (main)
+
+import OrderedSet exposing (OrderedSet)
+
+/// The letters, the width and the height.
+type alias Grid = { cells : List String; width : Int; height : Int }
+
+/// Cells still to visit, the most recent first.
+type Stack = Empty | Push Int Stack
+
+/// What a region adds up to so far.
+type alias Region = { area : Int; perimeter : Int; sides : Int }
+
+/// The grid of the input lines.
+parse : String -> Grid
+let parse text =
+  let rows = List.filter String.is_non_empty (String.lines text)
+  {
+    cells = List.flat_map String.chars rows
+    width = Option.with_default "" (List.head rows) |> String.length
+    height = List.length rows
+  }
+
+/// The letter at `(x, y)`, or `None` outside the grid.
+at : Grid -> Int -> Int -> Option String
+let at grid x y =
+  if x < 0 || y < 0 || x >= grid.width || y >= grid.height then
+    None
+  else
+    List.get (y * grid.width + x) grid.cells
+
+neighbours : List (Int, Int)
+let neighbours = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+
+diagonals : List (Int, Int)
+let diagonals = [(1, -1), (1, 1), (-1, 1), (-1, -1)]
+
+/// The corners of the region on cell `(x, y)`: outer when both sides
+/// towards a diagonal leave the region, inner when both stay in it but the
+/// diagonal cell does not.
+corners : Grid -> Int -> Int -> Int
+let corners grid x y =
+  let letter = at grid x y
+  let corner (dx, dy) =
+    let side = at grid (x + dx) y == letter
+    let other = at grid x (y + dy) == letter
+    let diagonal = at grid (x + dx) (y + dy) == letter
+    (not side && not other) || (side && other && not diagonal)
+  List.count_by corner diagonals
+
+/// Pops cells of the region of `letter` until the stack is empty: the
+/// region and the visited cells.
+fill : Grid -> Option String -> Stack -> OrderedSet Int -> Region -> (Region, OrderedSet Int)
+let rec fill grid letter stack visited region =
+  match stack with
+  | Empty -> (region, visited)
+  | Push cell rest ->
+    let x = cell % grid.width
+    let y = cell / grid.width
+    let same =
+      neighbours
+      |> List.filter (fun (dx, dy) -> at grid (x + dx) (y + dy) == letter)
+      |> List.map (fun (dx, dy) -> (y + dy) * grid.width + x + dx)
+    let fresh = List.filter (fun n -> not (OrderedSet.member n visited)) same
+    let next = {
+      area = region.area + 1
+      perimeter = region.perimeter + 4 - List.length same
+      sides = region.sides + corners grid x y
+    }
+    fill
+      grid
+      letter
+      (List.fold_left (Push _2 _1) rest fresh)
+      (List.fold_left (OrderedSet.insert _2 _1) visited fresh)
+      next
+
+/// `<part1> <part2>` for the grid.
+solve : Grid -> String
+let solve grid =
+  let step (price, discounted, visited) cell =
+    if OrderedSet.member cell visited then
+      (price, discounted, visited)
+    else
+      let start = { area = 0; perimeter = 0; sides = 0 }
+      let letter = List.get cell grid.cells
+      let (r, seen) = fill grid letter (Push cell Empty) (OrderedSet.insert cell visited) start
+      (price + r.area * r.perimeter, discounted + r.area * r.sides, seen)
+  let (price, discounted, _) =
+    List.fold_left step (0, 0, OrderedSet.empty) (List.range 0 (grid.width * grid.height))
+  "\{show price} \{show discounted}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve (parse text))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}
