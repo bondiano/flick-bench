@@ -1,0 +1,117 @@
+/// aoc2025-d11, idiomatic: persistent maps from each name to its outputs,
+/// to its count of incoming links and to its path counts; one topological
+/// order by Kahn's algorithm with a stack, then both counts along it.
+///
+/// The maps are `OrderedMap`s, not `HashMap`s: on the VM target a `HashMap`
+/// insert or lookup is linear in the map's size (flick-lang#1835).
+module App.Main exposing (main)
+
+import OrderedMap exposing (OrderedMap)
+
+p : Int
+let p = 1000003
+
+/// The outputs of every device that has a line.
+type alias Outputs = OrderedMap String (List String)
+
+/// A count per device name.
+type alias Counts = OrderedMap String Int
+
+/// Paths from `svr` by which of `dac` and `fft` they have visited, modulo `p`.
+type alias Seen = { neither : Int; dac : Int; fft : Int; both : Int }
+
+unseen : Seen
+let unseen = { neither = 0; dac = 0; fft = 0; both = 0 }
+
+/// The devices of the input lines `name: a b c`, with their outputs.
+parse : String -> List (String, List String)
+let parse text =
+  String.lines text
+  |> List.filter_map (fun line ->
+    match String.split ": " line with
+    | [name, outs] -> Some (name, String.split " " outs)
+    | _ -> None
+  )
+
+/// The count of `name`, 0 when it has none.
+count : String -> Counts -> Int
+let count name counts = Option.with_default 0 (OrderedMap.get name counts)
+
+/// The outputs of `name`, none when it has no line.
+outputs_of : Outputs -> String -> List String
+let outputs_of outputs name = Option.with_default [] (OrderedMap.get name outputs)
+
+/// Takes one incoming link of `o`: `o` joins `ready` when it was the last.
+take : (Counts, List String) -> String -> (Counts, List String)
+let take (counts, ready) o =
+  let n = count o counts - 1
+  (OrderedMap.insert o n counts, if n == 0 then [o] ++ ready else ready)
+
+/// Every device (`out` included) in a topological order: Kahn's algorithm
+/// from the devices in `stack`, which have no incoming links left.
+order : Outputs -> Counts -> List String -> List String -> List String
+let rec order outputs incoming stack done =
+  match stack with
+  | [] -> List.reverse done
+  | [name, ...rest] ->
+    let (incoming2, stack2) = List.fold_left take (incoming, rest) (outputs_of outputs name)
+    order outputs incoming2 stack2 ([name] ++ done)
+
+/// `s` after the path arrives at device `name`.
+arrive : String -> Seen -> Seen
+let arrive name s =
+  match name with
+  | "dac" -> { neither = 0; dac = (s.neither + s.dac) % p; fft = 0; both = (s.fft + s.both) % p }
+  | "fft" -> { neither = 0; dac = 0; fft = (s.neither + s.fft) % p; both = (s.dac + s.both) % p }
+  | _ -> s
+
+/// The sum of `a` and `b`, modulo `p`.
+plus : Seen -> Seen -> Seen
+let plus a b = {
+  neither = (a.neither + b.neither) % p
+  dac = (a.dac + b.dac) % p
+  fft = (a.fft + b.fft) % p
+  both = (a.both + b.both) % p
+}
+
+/// `<part1> <part2>` for the input text.
+solve : String -> String
+let solve text =
+  let devices = parse text
+  let outputs = OrderedMap.from_seq (Seq.of_list devices)
+  let link counts o = OrderedMap.insert o (count o counts + 1) counts
+  let incoming =
+    List.fold_left
+      (fun counts (name, outs) ->
+        List.fold_left link (OrderedMap.insert name (count name counts) counts) outs
+      )
+      OrderedMap.empty
+      devices
+  let sources =
+    OrderedMap.to_seq incoming
+    |> Seq.filter (fun (_, n) -> n == 0)
+    |> Seq.map (fun (name, _) -> name)
+  let topo = order outputs incoming (Seq.to_list sources) []
+  // push the counts of each device in `topo` along its outputs
+  let push (paths, seen) name =
+    let here = count name paths
+    let prior = Option.with_default unseen (OrderedMap.get name seen)
+    let add (ps, ss) o =
+      let s = plus (arrive o prior) (Option.with_default unseen (OrderedMap.get o ss))
+      (OrderedMap.insert o ((count o ps + here) % p) ps, OrderedMap.insert o s ss)
+    List.fold_left add (paths, seen) (outputs_of outputs name)
+  let start = OrderedMap.insert "svr" { neither = 1; dac = 0; fft = 0; both = 0 } OrderedMap.empty
+  let (paths, seen) = List.fold_left push (OrderedMap.insert "you" 1 OrderedMap.empty, start) topo
+  let both = Option.with_default unseen (OrderedMap.get "out" seen)
+  "\{show (count "out" paths)} \{show both.both}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}
