@@ -231,7 +231,8 @@ fn real_main() -> Result<ExitCode, String> {
                     .iter()
                     .filter(|s| *s == "local" || task.scales.contains_key(*s))
                 {
-                    rows.extend(run::run_task(&root, task, &tools, &opts, scale));
+                    let measured = run::run_task(&root, task, &tools, &opts, scale, &rows);
+                    rows.extend(measured);
                 }
             }
             if expect {
