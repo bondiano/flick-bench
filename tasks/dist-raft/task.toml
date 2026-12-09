@@ -1,0 +1,13 @@
+id = "dist-raft"
+class = "dist"
+title = "Raft-style log replication under partitions"
+source = "https://raft.github.io/raft.pdf"
+generator = "line"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { line = "1 5 200 20" }
+bench = { line = "1 15 400000 40" }
+bench2 = { line = "1 15 800000 40" }
+small = { line = "1 15 20000 40" }
+small2 = { line = "1 15 40000 40" }

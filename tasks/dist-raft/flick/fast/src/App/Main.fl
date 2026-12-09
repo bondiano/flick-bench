@@ -1,0 +1,225 @@
+/// dist-raft, fast: a record of mutable cells per node, and per node two
+/// flat lists of mutable cells (entry terms and values, `ticks` slots each)
+/// of which the first `len` are in use; replication copies only the suffix
+/// after the common prefix.
+module App.Main exposing (main)
+
+/// A node's fields and its log.
+type alias Node = {
+  id : Int
+  term : Ref Int
+  lead : Ref Bool
+  side : Ref Int
+  len : Ref Int
+  commit : Ref Int
+  log_term : List (Ref Int)
+  log_value : List (Ref Int)
+}
+
+/// The value of cell `i`.
+read : List (Ref Int) -> Int ->{} Int
+let read cells i =
+  match List.get i cells with
+  | Some c -> Ref.get c
+  | None -> 0
+
+/// Sets cell `i` to `v`.
+write : List (Ref Int) -> Int -> Int ->{} Unit
+let write cells i v =
+  match List.get i cells with
+  | Some c -> Ref.set c v
+  | None -> ()
+
+/// The next minstd draw below `k`, by Schrage's method so it stays within
+/// 32 bits.
+below : Ref Int -> Int ->{} Int
+let below rng k =
+  let s = Ref.get rng
+  let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+  let next = if t > 0 then t else t + 2147483647
+  Ref.set rng next
+  next % k
+
+/// The term of the node's newest entry, or 0.
+last_term : Node ->{} Int
+let last_term node =
+  let l = Ref.get node.len
+  if l > 0 then read node.log_term (l - 1) else 0
+
+/// The majority side.
+majority : List Node -> Int ->{} Int
+let majority nodes n =
+  let mut ones = 0
+  for node <- nodes do ones = ones + Ref.get node.side
+  if ones > n / 2 then 1 else 0
+
+/// The node of side `maj` with the most up-to-date log, the lowest id
+/// among equals.
+candidate : List Node -> Int ->{} Int
+let candidate nodes maj =
+  let mut cand = -1
+  let mut best_last = -1
+  let mut best_len = -1
+  for node <- nodes do
+    if Ref.get node.side == maj then {
+      let last = last_term node
+      let l = Ref.get node.len
+      if last > best_last || (last == best_last && l > best_len) then {
+        cand = node.id
+        best_last = last
+        best_len = l
+      }
+    }
+  cand
+
+/// Holds an election on side `maj` unless a node there leads with the
+/// side's highest term (the highest term of a leader there is the side's).
+elect : List Node -> Int ->{} Unit
+let elect nodes maj =
+  let mut high = 0
+  let mut top = 0
+  let mut led = -1
+  for node <- nodes do
+    let t = Ref.get node.term
+    if t > top then top = t
+    if Ref.get node.side == maj then {
+      if t > high then high = t
+      if Ref.get node.lead && t > led then led = t
+    }
+  if led != high then {
+    let cand = candidate nodes maj
+    for node <- nodes do
+      if Ref.get node.side == maj then {
+        Ref.set node.term (top + 1)
+        Ref.set node.lead (node.id == cand)
+      }
+  }
+
+/// Every leader appends an entry with a drawn value.
+append : List Node -> Ref Int ->{} Unit
+let append nodes rng =
+  for node <- nodes do
+    if Ref.get node.lead then {
+      let l = Ref.get node.len
+      write node.log_term l (Ref.get node.term)
+      write node.log_value l (below rng 1000000)
+      Ref.set node.len (l + 1)
+    }
+
+/// `leader` overwrites the logs of the nodes on its side in id order and
+/// steps down at the first node with a higher term: the entries truncated.
+replicate : List Node -> Node ->{} Int
+let replicate nodes leader =
+  let li = Ref.get leader.len
+  let ti = Ref.get leader.term
+  let si = Ref.get leader.side
+  let mut truncated = 0
+  let mut stopped = false
+  for f <- nodes do
+    if not stopped && f.id != leader.id && Ref.get f.side == si then {
+      if Ref.get f.term > ti then {
+        Ref.set leader.lead false
+        stopped = true
+      } else {
+        Ref.set f.term ti
+        Ref.set f.lead false
+        let lj = Ref.get f.len
+        let mut p = if li < lj then li else lj
+        while p > 0 && read leader.log_term (p - 1) != read f.log_term (p - 1) do
+          p = p - 1
+        truncated = truncated + lj - p
+        while p < li do
+          write f.log_term p (read leader.log_term p)
+          write f.log_value p (read leader.log_value p)
+          p = p + 1
+        Ref.set f.len li
+      }
+    }
+  truncated
+
+/// The leader on side `maj` commits its log on that side.
+commit : List Node -> Int ->{} Unit
+let commit nodes maj =
+  for node <- nodes do
+    if Ref.get node.lead && Ref.get node.side == maj && Ref.get node.len > 0 && last_term node == Ref.get node.term then {
+      let l = Ref.get node.len
+      for other <- nodes do if Ref.get other.side == maj then Ref.set other.commit l
+    }
+
+/// `k * v mod P` for `k <= 10^6` and `v < 10^6` within 32 bits: `v` is
+/// split into its thousands and the rest.
+mul_mod : Int -> Int -> Int
+let mul_mod k v =
+  let p = 1000003
+  (k * (v / 1000) % p * 1000 + k * (v % 1000)) % p
+
+/// `<C> <D>` of the nodes after the run.
+summary : List Node ->{} String
+let summary nodes =
+  let mut c = 0
+  for node <- nodes do if Ref.get node.commit > c then c = Ref.get node.commit
+  let mut d = 0
+  let mut done = false
+  for node <- nodes do
+    if not done && Ref.get node.commit == c then {
+      let mut k = 0
+      while k < c do
+        d = (d + mul_mod (k + 1) (read node.log_value k)) % 1000003
+        k = k + 1
+      done = true
+    }
+  "\{show c} \{show d}"
+
+/// Runs `ticks` ticks: the entries truncated. A function of its own, so
+/// that on Go the node list is converted from the untyped result of
+/// `List.map_effect` once rather than at every use (#1852).
+simulate : List Node -> Int -> Int -> Ref Int ->{} Int
+let simulate nodes ticks rate rng =
+  let n = List.length nodes
+  let mut truncated = 0
+  let mut t = 0
+  while t < ticks do
+    if below rng rate == 0 then for node <- nodes do Ref.set node.side (below rng 2)
+    let maj = majority nodes n
+    elect nodes maj
+    append nodes rng
+    for node <- nodes do if Ref.get node.lead then truncated = truncated + replicate nodes node
+    commit nodes maj
+    t = t + 1
+  truncated
+
+/// `size` fresh cells holding 0.
+cells : Int ->{} List (Ref Int)
+let cells size = List.map_effect (fun _ -> Ref.make 0) (List.range 0 size)
+
+/// Node `id` at the start, with room for `cap` entries; node 0 leads.
+fresh : Int -> Int ->{} Node
+let fresh cap id = {
+  id = id
+  term = Ref.make 0
+  lead = Ref.make (id == 0)
+  side = Ref.make 0
+  len = Ref.make 0
+  commit = Ref.make 0
+  log_term = cells cap
+  log_value = cells cap
+}
+
+/// The answer for `seed nodes ticks rate`.
+run : List Int ->{} String
+let run nums =
+  let assert [seed, n, ticks, rate] = nums as "the input is `seed nodes ticks rate`"
+  let nodes = List.map_effect (fresh ticks) (List.range 0 n)
+  let truncated = simulate nodes ticks rate (Ref.make seed)
+  "\{summary nodes} \{show truncated}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (run (String.split " " (String.trim text) |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

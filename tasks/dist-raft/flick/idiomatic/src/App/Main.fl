@@ -1,0 +1,174 @@
+/// dist-raft, idiomatic: a persistent list of node records, each log a
+/// linked list with the newest entry first; a follower shares its leader's
+/// log once the common prefix is found by walking both. Every step of a
+/// tick maps or folds over the nodes, threading the random state.
+///
+/// The log is a type of its own because appending to a `List` copies it.
+module App.Main exposing (main)
+
+/// A log, newest entry first: `Entry term value older`.
+type Log = Empty | Entry Int Int Log
+
+type alias Node = {
+  id : Int
+  term : Int
+  log : Log
+  len : Int
+  commit : Int
+  lead : Bool
+  side : Int
+}
+
+/// The nodes, the random state and the truncated total.
+type alias World = { nodes : List Node; rng : Int; truncated : Int }
+
+/// The next minstd state, by Schrage's method so it stays within 32 bits.
+next : Int -> Int
+let next s =
+  let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+  if t > 0 then t else t + 2147483647
+
+/// The term of the newest entry, or 0.
+last_term : Node -> Int
+let last_term node =
+  match node.log with
+  | Entry term _ _ -> term
+  | Empty -> 0
+
+/// The log without its `k` newest entries.
+drop : Int -> Log -> Log
+let rec drop k log =
+  match log with
+  | Entry _ _ older -> if k > 0 then drop (k - 1) older else log
+  | Empty -> Empty
+
+/// The length of the common prefix of two logs of `k` entries each: by the
+/// log matching property, the first position from the end whose terms agree.
+common : Int -> Log -> Log -> Int
+let rec common k a b =
+  match (a, b) with
+  | (Entry ta _ older_a, Entry tb _ older_b) -> if ta == tb then k else common (k - 1) older_a older_b
+  | _ -> 0
+
+/// A side for every node.
+partition : Int -> List Node -> (Int, List Node)
+let partition rng nodes =
+  List.map_accum
+    rng
+    (fun s node ->
+      let s2 = next s
+      (s2, { ...node; side = s2 % 2 })
+    )
+    nodes
+
+/// Whether `a` has a more up-to-date log than `b`.
+newer : Node -> Node -> Bool
+let newer a b = last_term a > last_term b || (last_term a == last_term b && a.len > b.len)
+
+/// Elects a leader on side `s` unless it has one with its highest term.
+elect : Int -> List Node -> List Node
+let elect s nodes =
+  let on_side = List.filter (_.side == s) nodes
+  let high = List.fold_left (fun m node -> Int.max m node.term) 0 on_side
+  if List.any (_1.lead && _1.term == high) on_side then
+    nodes
+  else
+    let term = 1 + List.fold_left (fun m node -> Int.max m node.term) 0 nodes
+    let candidate =
+      match on_side with
+      | [first, ...rest] -> (List.fold_left (if newer _2 _1 then _2 else _1) first rest).id
+      | [] -> -1
+    List.map (fun node -> if node.side == s then ({ ...node; term = term; lead = node.id == candidate }) else node) nodes
+
+/// Every leader appends an entry with a drawn value.
+append : Int -> List Node -> (Int, List Node)
+let append rng nodes =
+  List.map_accum
+    rng
+    (fun s node ->
+      if node.lead then
+        let s2 = next s
+        (s2, { ...node; log = Entry node.term (s2 % 1000000) node.log; len = node.len + 1 })
+      else
+        (s, node)
+    )
+    nodes
+
+/// `leader` overwrites the logs of the nodes on its side in id order and
+/// steps down at the first node with a higher term.
+replicate : Node -> (List Node, Int) -> (List Node, Int)
+let replicate leader (nodes, truncated) =
+  // the local signatures work around a JS/Go backend IR check that rejects
+  // an unannotated local function spreading a record
+  step : (Bool, Int) -> Node -> ((Bool, Int), Node)
+  let step (stopped, total) node =
+    if stopped || node.id == leader.id || node.side != leader.side then
+      ((stopped, total), node)
+    else if node.term > leader.term then
+      ((true, total), node)
+    else
+      let m = Int.min leader.len node.len
+      let k = common m (drop (leader.len - m) leader.log) (drop (node.len - m) node.log)
+      let follower = { ...node; term = leader.term; lead = false; log = leader.log; len = leader.len }
+      ((false, total + node.len - k), follower)
+  let ((stopped, total), updated) = List.map_accum (false, truncated) step nodes
+  step_down : Node -> Node
+  let step_down node = if node.id == leader.id then ({ ...node; lead = false }) else node
+  (if stopped then List.map step_down updated else updated, total)
+
+/// Node `id` replicates if it is still a leader.
+replicate_from : (List Node, Int) -> Int -> (List Node, Int)
+let replicate_from (nodes, truncated) id =
+  match List.get id nodes with
+  | Some leader when leader.lead -> replicate leader (nodes, truncated)
+  | _ -> (nodes, truncated)
+
+/// The leader on side `maj` commits its log on that side.
+commit : Int -> List Node -> List Node
+let commit maj nodes =
+  match List.find (_1.lead && _1.side == maj && _1.len > 0 && last_term _1 == _1.term) nodes with
+  | Some leader -> List.map (fun node -> if node.side == maj then ({ ...node; commit = leader.len }) else node) nodes
+  | None -> nodes
+
+/// One tick of a cluster of `n` nodes with ids `ids`.
+tick : Int -> Int -> List Int -> World -> World
+let tick n rate ids world =
+  let r = next world.rng
+  let (r2, parted) = if r % rate == 0 then partition r world.nodes else (r, world.nodes)
+  let maj = if List.count_by (_.side == 1) parted > n / 2 then 1 else 0
+  let (r3, appended) = append r2 (elect maj parted)
+  let (replicated, truncated) = List.fold_left replicate_from (appended, world.truncated) ids
+  { nodes = commit maj replicated; rng = r3; truncated = truncated }
+
+/// The checksum of a log whose newest entry is entry `k - 1`.
+checksum : Log -> Int -> Int64 -> Int64
+let rec checksum log k d =
+  match log with
+  | Entry _ value older -> checksum older (k - 1) ((d + Int64.from_int k * Int64.from_int value) % 1000003i64)
+  | Empty -> d
+
+/// The answer for `seed nodes ticks rate`.
+run : List Int -> String
+let run nums =
+  let assert [seed, n, ticks, rate] = nums as "the input is `seed nodes ticks rate`"
+  let ids = List.range 0 n
+  let fresh id = { id = id; term = 0; log = Empty; len = 0; commit = 0; lead = id == 0; side = 0 }
+  let start = { nodes = List.map fresh ids; rng = seed; truncated = 0 }
+  let w = List.fold_left (fun w _ -> tick n rate ids w) start (List.range 0 ticks)
+  let c = List.fold_left (fun m node -> Int.max m node.commit) 0 w.nodes
+  let d =
+    match List.find (_.commit == c) w.nodes with
+    | Some node -> checksum (drop (node.len - c) node.log) c 0i64
+    | None -> 0i64
+  "\{show c} \{show d} \{show w.truncated}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (run (String.split " " (String.trim text) |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}
