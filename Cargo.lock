@@ -59,6 +59,10 @@ name = "aoc2025-d11"
 version = "0.0.0"
 
 [[package]]
+name = "dist-crdt"
+version = "0.0.0"
+
+[[package]]
 name = "dist-gossip"
 version = "0.0.0"
 

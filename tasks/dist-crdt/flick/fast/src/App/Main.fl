@@ -1,0 +1,156 @@
+/// dist-crdt, fast: preallocated mutable cells for the counters (cell
+/// `r * n + i`) and, per replica and element (cell `r * elements + e`), one
+/// sorted list of entries `tag * 2 + removed`, so a merge is one linear
+/// merge per element and a remove sets the flags.
+module App.Main exposing (main)
+
+/// The cells of every replica.
+type alias Cells = {
+  n : Int
+  elements : Int
+  counters : List (Ref Int)
+  sets : List (Ref (List Int))
+  seqs : List (Ref Int)
+}
+
+/// The next minstd state, by Schrage's method so it stays within 32 bits.
+next : Int -> Int
+let next s =
+  let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+  if t > 0 then t else t + 2147483647
+
+/// Entry `i` of `xs`.
+at : Int -> List Int -> Int
+let at i xs = Option.with_default 0 (List.get i xs)
+
+/// The union of two sorted entry lists. Equal tags OR their flags, which
+/// is the larger entry: no bit operations, which cost a call on the VM
+/// (#1854).
+merge_set : List Int -> List Int -> List Int
+let merge_set a b =
+  let na = List.length a
+  let nb = List.length b
+  if nb == 0 then
+    a
+  else if na == 0 then
+    b
+  else
+    List.unfold (0, 0) (fun (i, j) ->
+      if i < na && j < nb then
+        let x = at i a
+        let y = at j b
+        if x / 2 < y / 2 then
+          Some (x, (i + 1, j))
+        else if y / 2 < x / 2 then
+          Some (y, (i, j + 1))
+        else
+          Some (Int.max x y, (i + 1, j + 1))
+      else if i < na then
+        Some (at i a, (i + 1, j))
+      else if j < nb then
+        Some (at j b, (i, j + 1))
+      else
+        None
+    )
+
+/// Merges replica `q` into replica `r`.
+merge : Cells -> Int -> Int ->{} Unit
+let merge c r q =
+  let mut i = 0
+  while i < c.n do
+    match List.get (r * c.n + i) c.counters with
+    | Some mine ->
+      match List.get (q * c.n + i) c.counters with
+      | Some theirs -> Ref.set mine (Int.max (Ref.get mine) (Ref.get theirs))
+      | None -> ()
+    | None -> ()
+    i = i + 1
+  let mut e = 0
+  while e < c.elements do
+    match List.get (r * c.elements + e) c.sets with
+    | Some mine ->
+      match List.get (q * c.elements + e) c.sets with
+      | Some theirs -> Ref.set mine (merge_set (Ref.get mine) (Ref.get theirs))
+      | None -> ()
+    | None -> ()
+    e = e + 1
+
+/// `set` with `entry` inserted at its sorted place, found by binary search.
+insert : Int -> List Int -> List Int
+let insert entry set =
+  let mut lo = 0
+  let mut hi = List.length set
+  while lo < hi do
+    let mid = (lo + hi) / 2
+    if at mid set < entry then lo = mid + 1 else hi = mid
+  List.take lo set ++ [entry] ++ List.drop lo set
+
+/// Applies operation `k` at replica `r` with the operation's own draw `x`.
+apply : Cells -> Int -> Int -> Int ->{} Unit
+let apply c r k x =
+  if k <= 3 then {
+    match List.get (r * c.n + r) c.counters with
+    | Some count -> Ref.set count (Ref.get count + 1 + x % 5)
+    | None -> ()
+  } else if k <= 8 then {
+    match (List.get r c.seqs, List.get (r * c.elements + x % c.elements) c.sets) with
+    | (Some seq, Some set) ->
+      if k <= 6 then {
+        Ref.set seq (Ref.get seq + 1)
+        Ref.set set (insert ((r * 1048576 + Ref.get seq) * 2) (Ref.get set))
+      } else
+        // sets the flag without a bit operation (#1854)
+        Ref.set set (List.map (_1 - _1 % 2 + 1) (Ref.get set))
+    | _ -> ()
+  } else if x % c.n != r then
+    merge c r (x % c.n)
+
+/// The answer for `seed replicas ops elements`.
+run : List Int ->{} String
+let run nums =
+  let assert [seed, n, ops, elements] = nums as "the input is `seed replicas ops elements`"
+  let c = {
+    n = n
+    elements = elements
+    counters = List.map_effect (fun _ -> Ref.make 0) (List.range 0 (n * n))
+    sets = List.map_effect (fun _ -> Ref.make []) (List.range 0 (n * elements))
+    seqs = List.map_effect (fun _ -> Ref.make 0) (List.range 0 n)
+  }
+  let mut s = seed
+  let mut step = 0
+  while step < ops do
+    let s1 = next s
+    let s2 = next s1
+    // every operation draws exactly one more value
+    s = next s2
+    apply c (s1 % n) (s2 % 10) s
+    step = step + 1
+  let mut q = 1
+  while q < n do
+    merge c 0 q
+    q = q + 1
+  let p = 1000003
+  let mut v = 0
+  for count <- List.take n c.counters do v = v + Ref.get count
+  let mut live_elements = 0
+  let mut d = 0
+  let mut e = 0
+  for set <- List.take elements c.sets do
+    e = e + 1
+    let live = List.count_by (_ % 2 == 0) (Ref.get set)
+    if live > 0 then {
+      live_elements = live_elements + 1
+      d = (d + e * live) % p
+    }
+  "\{show (v % p)} \{show live_elements} \{show d}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (run (String.split " " (String.trim text) |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

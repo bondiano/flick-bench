@@ -1,0 +1,13 @@
+id = "dist-crdt"
+class = "dist"
+title = "State-based CRDT replicas"
+source = ""
+generator = "line"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { line = "1 8 1000 20" }
+bench = { line = "1 64 50000 500" }
+bench2 = { line = "1 64 70000 500" }
+small = { line = "1 64 4000 500" }
+small2 = { line = "1 64 5000 500" }
