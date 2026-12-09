@@ -1,0 +1,75 @@
+/// aoc2024-d22, idiomatic: each buyer's prices as a list, windows of four
+/// changes, a persistent map of totals per sequence and a persistent set of
+/// the sequences each buyer has offered. A sequence is encoded as one Int
+/// in base 19.
+///
+/// The map and set are `OrderedMap`/`OrderedSet`, not `HashMap`/`HashSet`:
+/// on the VM target a `HashMap`/`HashSet` insert or lookup is linear in the
+/// map's size.
+module App.Main exposing (main)
+
+import OrderedMap exposing (OrderedMap)
+import OrderedSet exposing (OrderedSet)
+
+/// The totals per sequence.
+type alias Totals = OrderedMap Int Int
+
+/// `2^24 - 1`.
+mask : Int
+let mask = 16777215
+
+/// The secret after `s`.
+next : Int -> Int
+let next s =
+  let a = Int.bit_and (Int.bit_xor s (Int.shift_left s 6)) mask
+  let b = Int.bit_and (Int.bit_xor a (Int.shift_right a 5)) mask
+  Int.bit_and (Int.bit_xor b (Int.shift_left b 11)) mask
+
+/// The sequence of four changes as one Int.
+key : List Int -> Int
+let key = List.fold_left (fun k c -> k * 19 + c + 9) 0 _
+
+/// Offers sequence `seq` at `price` unless this buyer has offered it
+/// already (it is in `seen`).
+offer : (OrderedSet Int, Totals) -> (Int, Int) -> (OrderedSet Int, Totals)
+let offer (seen, totals) (seq, price) =
+  if OrderedSet.member seq seen then
+    (seen, totals)
+  else
+    let total = Option.with_default 0 (OrderedMap.get seq totals)
+    (OrderedSet.insert seq seen, OrderedMap.insert seq (total + price) totals)
+
+/// The totals with one buyer's prices added: for each sequence, the price
+/// after its first occurrence.
+sell : Totals -> List Int -> Totals
+let sell totals prices =
+  let changes = List.zip_with (List.drop 1 prices) (_2 - _1) prices
+  let offers = List.zip (List.map key (List.window 4 changes)) (List.drop 4 prices)
+  let (_, out) = List.fold_left offer (OrderedSet.empty, totals) offers
+  out
+
+/// Adds the buyer with initial secret `initial` to the running sum of last
+/// secrets and the totals.
+buyer : (Int, Totals) -> Int -> (Int, Totals)
+let buyer (sum, totals) initial =
+  let secrets = Seq.iterate next initial |> Seq.take 2001 |> Seq.to_list
+  let last = Option.with_default 0 (List.last secrets)
+  ((sum + last) % 1000003, sell totals (List.map (% 10) secrets))
+
+/// `<part1> <part2>` for the initial secrets.
+solve : List Int -> String
+let solve initials =
+  let (part1, totals) = List.fold_left buyer (0, OrderedMap.empty) initials
+  let part2 = OrderedMap.to_seq totals |> Seq.fold (fun best (_, total) -> Int.max best total) 0
+  "\{show part1} \{show part2}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve (String.lines text |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}
