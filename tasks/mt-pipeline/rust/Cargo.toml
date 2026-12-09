@@ -1,0 +1,13 @@
+[package]
+name = "mt-pipeline"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mt-pipeline-idiomatic"
+path = "idiomatic.rs"
+
+[[bin]]
+name = "mt-pipeline-fast"
+path = "fast.rs"

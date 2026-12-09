@@ -110,6 +110,10 @@ name = "mt-histogram"
 version = "0.0.0"
 
 [[package]]
+name = "mt-pipeline"
+version = "0.0.0"
+
+[[package]]
 name = "mt-tiles"
 version = "0.0.0"
 
