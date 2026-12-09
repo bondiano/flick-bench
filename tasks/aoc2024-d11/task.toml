@@ -1,0 +1,13 @@
+id = "aoc2024-d11"
+class = "aoc"
+title = "Stone splitting"
+source = "https://adventofcode.com/2024/day/11"
+generator = "line"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { line = "30 0 7 28 512 6047 31415 270826 9128374" }
+bench = { line = "75 0 7 28 512 6047 31415 270826 9128374" }
+bench2 = { line = "100 0 7 28 512 6047 31415 270826 9128374" }
+small = { line = "50 0 7 28 512 6047 31415 270826 9128374" }
+small2 = { line = "60 0 7 28 512 6047 31415 270826 9128374" }
