@@ -120,6 +120,10 @@ pub struct Toolchains {
     pub flick: Option<PathBuf>,
     #[serde(skip)]
     pub flick_vm: Option<PathBuf>,
+    /// The VM takes `--vm-tier reference|engine --native on|off` (Flick after
+    /// the tier rename) instead of `--vm-tier 0|1|2`.
+    #[serde(skip)]
+    pub vm_named_tiers: bool,
 }
 
 impl Toolchains {
@@ -161,6 +165,13 @@ impl Toolchains {
             let label = std::env::var("FLICK_LABEL").unwrap_or_else(|_| "local".into());
             t.versions
                 .insert("flick".into(), format!("{fv} / {vv} ({label})"));
+            t.vm_named_tiers = Command::new(&flick_vm)
+                .args(["run", "--help"])
+                .output()
+                .is_ok_and(|o| {
+                    String::from_utf8_lossy(&o.stdout).contains("--native")
+                        || String::from_utf8_lossy(&o.stderr).contains("--native")
+                });
             t.flick = Some(flick);
             t.flick_vm = Some(flick_vm);
         }
@@ -342,13 +353,16 @@ pub fn command(
         }
         ("flick", "go") => Command::new(exe(out.join("go/flick-main"))),
         ("flick", vm) => {
-            let tier = match vm {
-                "vm-reference" => "0",
-                "vm-interp" => "1",
-                _ => "2",
+            let tier: &[&str] = match (vm, tools.vm_named_tiers) {
+                ("vm-reference", true) => &["reference"],
+                ("vm-interp", true) => &["engine", "--native", "off"],
+                (_, true) => &["engine", "--native", "on"],
+                ("vm-reference", false) => &["0"],
+                ("vm-interp", false) => &["1"],
+                (_, false) => &["2"],
             };
             let mut c = Command::new(tools.flick_vm.clone().unwrap_or_else(|| "flick-vm".into()));
-            c.args(["run", "--vm-tier", tier]);
+            c.args(["run", "--vm-tier"]).args(tier);
             if stats {
                 c.args(["--stats-json", "-"]);
             }
