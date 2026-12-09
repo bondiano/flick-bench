@@ -1,0 +1,80 @@
+/// aoc2025-d05, idiomatic: ranges as records sorted with `List.sort_by`,
+/// merged into disjoint ranges with `List.map_accum`, and a binary search
+/// per id over the merged list. Ids and range ends are `Int64`.
+module App.Main exposing (main)
+
+/// The inclusive range `lo ..= hi`.
+type alias Range = { lo : Int64; hi : Int64 }
+
+/// The number in `s`, or `0` when it is not one.
+number : String -> Int64
+let number s = Option.with_default 0i64 (Int64.parse s)
+
+/// The range of a line `a-b`.
+parse_range : String -> Range
+let parse_range line =
+  match String.split "-" line with
+  | [a, b] -> { lo = number a; hi = number b }
+  | _ -> { lo = 1i64; hi = 0i64 }
+
+/// Ranges sorted by start, merged into disjoint ones in increasing order.
+merge : List Range -> List Range
+let merge sorted =
+  match List.head sorted with
+  | None -> []
+  | Some first ->
+    // the state is the merged range still open; a range past its end closes it
+    let step open r =
+      if r.lo <= open.hi then
+        ({ ...open; hi = if r.hi > open.hi then r.hi else open.hi }, None)
+      else
+        (r, Some open)
+    let (last, closed) = List.map_accum first step (List.drop 1 sorted)
+    List.get_somes closed ++ [last]
+
+/// The number of merged ranges that start at or before `id`, searching
+/// between `lo` and `hi`.
+starting_up_to : List Range -> Int64 -> Int -> Int -> Int
+let rec starting_up_to merged id lo hi =
+  if lo >= hi then
+    lo
+  else
+    let mid = (lo + hi) / 2
+    match List.get mid merged with
+    | Some r when r.lo <= id -> starting_up_to merged id (mid + 1) hi
+    | _ -> starting_up_to merged id lo mid
+
+/// Whether `id` lies in one of the `n` merged ranges.
+is_fresh : List Range -> Int -> Int64 -> Bool
+let is_fresh merged n id =
+  match List.get (starting_up_to merged id 0 n - 1) merged with
+  | Some r -> id <= r.hi
+  | None -> false
+
+/// `<part1> <part2>` for the input.
+solve : String -> String
+let solve text =
+  match String.split "\n\n" text with
+  | [head, tail, ..._] ->
+    let merged =
+      String.lines head
+      |> List.map parse_range
+      |> List.sort_by (fun a b -> compare a.lo b.lo)
+      |> merge
+    // computed once: `List.length` is linear on the VM (flick-lang#1841)
+    let n = List.length merged
+    let fresh = String.lines tail |> List.map number |> List.count_by (is_fresh merged n)
+    let total = List.fold_left (fun sum r -> sum + (r.hi - r.lo + 1i64)) 0i64 merged
+    "\{show fresh} \{show total}"
+  | _ -> "the input is ranges, an empty line and ids"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}
