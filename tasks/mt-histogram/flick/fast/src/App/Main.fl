@@ -1,0 +1,64 @@
+/// mt-histogram, fast: `T` worker tasks, worker `w` taking chunks
+/// `w, w + T, …`, each counting into one preallocated histogram of mutable
+/// cells with an inlined minstd step.
+module App.Main exposing (main)
+
+/// The partial results of one worker.
+type alias Partial = { hist : List Int; acc : Int }
+
+/// The partial results of worker `w` of `threads`.
+worker : List Int -> Int -> Int ->{} Partial
+let worker nums threads w =
+  let assert [seed, chunks, per_chunk] = nums as "the input is `seed chunks per_chunk`"
+  let hist = List.map_effect (fun _ -> Ref.make 0) (List.range 0 1024)
+  let mut acc = 0
+  let mut c = w
+  while c < chunks do
+    let mut s = 1 + (seed + c * 7919) % 2147483646
+    let mut k = per_chunk
+    while k > 0 do
+      // Schrage's method: `s * 48271 mod (2^31 - 1)` within 32 bits, where
+      // the Mersenne reduction would need 64-bit products.
+      let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+      s = if t > 0 then t else t + 2147483647
+      // `%` is one instruction; the mask `Int.bit_and s 1023` is a call
+      match List.get (s % 1024) hist with
+      | Some count -> Ref.set count (Ref.get count + 1)
+      | None -> ()
+      acc = (acc + s % 1000003 * (s % 1009)) % 1000003
+      k = k - 1
+    c = c + threads
+  { hist = List.map_effect Ref.get hist; acc = acc }
+
+/// `<H> <A>` for `seed chunks per_chunk` on `threads` workers.
+run : List Int -> Int ->{Async} String
+let run nums threads =
+  let partials =
+    List.range 0 threads
+    |> List.map (fun w -> task { worker nums threads w })
+    |> parallel_all threads
+  let p = 1000003
+  let mut h = 0
+  let mut a = 0
+  for b <- List.range 0 1024 do
+    let n =
+      List.fold_left
+        (fun total part -> total + Option.with_default 0 (List.get b part.hist))
+        0
+        partials
+    h = (h + n % p * (b + 1)) % p
+  for part <- partials do a = (a + part.acc) % p
+  "\{show h} \{show a}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ...rest] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    let nums = String.split " " (String.trim text) |> List.filter_map Int.parse
+    let threads = List.head rest |> Option.bind Int.parse |> Option.with_default 1
+    Platform.stdout_line (run nums threads)
+  | _ -> Platform.stdout_line "usage: main <input> [threads]"
+}

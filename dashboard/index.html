@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flick-bench</title>
+<meta name="description" content="Benchmarks of the Flick VM and backends against Rust, Go, JS, Java, OCaml, Erlang, Python and Lua">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>flick-bench</h1>
+  <p class="lead">Flick's VM and backends against hand-written Rust, Go, JavaScript, Java, OCaml, Erlang, Python and Lua.
+    <a href="https://github.com/bondiano/flick-bench#method">Method</a> ·
+    <a href="https://github.com/bondiano/flick-bench">Source</a></p>
+  <form id="controls" aria-label="Choose the run to show">
+    <label>Runner <select id="runner"></select></label>
+    <label>Flick <select id="flick"></select></label>
+    <label>Scale <select id="scale"><option>bench</option><option>bench2</option><option>check</option></select></label>
+    <label>Level <select id="level"><option>idiomatic</option><option>fast</option></select></label>
+  </form>
+  <p id="run-info" class="muted"></p>
+</header>
+<main>
+  <section>
+    <h2>Overall</h2>
+    <p class="muted">Geometric mean over single-threaded tasks of time relative to Rust at the same level (lower is better, log scale).</p>
+    <div id="overall"></div>
+  </section>
+  <section>
+    <h2>Flick VM interpreter</h2>
+    <p class="muted">Nanoseconds per dispatched bytecode instruction, from the slope between the two scales of a pair (small → small2, bench → bench2). Target: 5 ns.</p>
+    <div id="ns"></div>
+  </section>
+  <section>
+    <h2>Tasks</h2>
+    <div id="tasks"></div>
+  </section>
+  <section>
+    <h2>History</h2>
+    <p class="muted">Flick's geometric-mean ratio to Rust over time on this runner.</p>
+    <div id="history"></div>
+  </section>
+</main>
+<footer class="muted">Data: the <code>results</code> branch of <a href="https://github.com/bondiano/flick-bench/tree/results">bondiano/flick-bench</a>.</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

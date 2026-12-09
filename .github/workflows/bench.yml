@@ -1,0 +1,107 @@
+# Weekly (and on demand) measurement at bench scale on all four hosted
+# runners, for the latest Flick release and a build of flick-lang main.
+# Results go to the `results` branch and the dashboard to GitHub Pages.
+name: bench
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      flick_ref: { description: "flick-lang ref to build", default: main }
+      tasks: { description: "comma-separated task ids (empty: all)", default: "" }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench
+  cancel-in-progress: false
+
+jobs:
+  tasks:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: list
+        run: |
+          if [ -n "${{ inputs.tasks }}" ]; then
+            ids=$(echo "${{ inputs.tasks }}" | tr ',' '\n')
+          else
+            ids=$(ls tasks)
+          fi
+          echo "list=$(printf '%s\n' $ids | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  flick-main:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: ".flick/src -> target" }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: npm install -g pnpm@12.16.1
+      - run: scripts/build-flick-main.sh "${{ inputs.flick_ref || 'main' }}"
+      - uses: actions/upload-artifact@v7
+        with: { name: "flick-main-${{ matrix.runner }}", path: .flick/main/, retention-days: 7 }
+
+  measure:
+    needs: [tasks, flick-main]
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        flick: [release, main]
+        task: ${{ fromJSON(needs.tasks.outputs.list) }}
+    uses: ./.github/workflows/measure.yml
+    with:
+      runner: ${{ matrix.runner }}
+      flick: ${{ matrix.flick }}
+      command: run
+      scale: small,small2,bench,bench2
+      tasks: ${{ matrix.task }}
+
+  publish:
+    needs: measure
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: "result-*", path: artifacts }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Merge into the results branch
+        run: |
+          git fetch origin results:results 2>/dev/null || true
+          git worktree add -q ../results results 2>/dev/null || { git worktree add -q --orphan -b results ../results; }
+          node scripts/publish-results.mjs artifacts ../results
+          cd ../results
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "chore: results of run ${{ github.run_id }}" || exit 0
+          git push -q origin results
+
+  pages:
+    needs: publish
+    if: always() && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/pages.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

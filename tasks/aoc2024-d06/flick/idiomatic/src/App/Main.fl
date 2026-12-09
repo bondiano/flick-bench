@@ -1,0 +1,82 @@
+/// aoc2024-d06, idiomatic: the grid as a list of obstacle flags and a
+/// persistent set of (cell, direction) states per walk.
+///
+/// The set is an `OrderedSet`, not a `HashSet`: on the VM target of Flick
+/// 0.3.0 a `HashSet`/`HashMap` insert or lookup is linear in the set's size.
+module App.Main exposing (main)
+
+import OrderedSet exposing (OrderedSet)
+
+/// A set of cells or states, each encoded as one Int.
+type alias Cells = OrderedSet Int
+
+/// The puzzle: whether each cell (`y * width + x`) holds an obstacle, the
+/// size and the start.
+type alias Grid = { blocked : List Bool; width : Int; height : Int; start : Int }
+
+/// The grid of the input lines.
+parse : String -> Grid
+let parse text =
+  let rows = List.filter String.is_non_empty (String.lines text)
+  let cells = List.flat_map String.chars rows
+  {
+    blocked = List.map (== "#") cells
+    width = Option.with_default "" (List.head rows) |> String.length
+    height = List.length rows
+    start = Option.with_default 0 (List.find_index (== "^") cells)
+  }
+
+/// The step of direction `dir`: up, right, down, left.
+step : Int -> (Int, Int)
+let step dir =
+  match dir with
+  | 0 -> (0, -1)
+  | 1 -> (1, 0)
+  | 2 -> (0, 1)
+  | _ -> (-1, 0)
+
+/// The states (`cell * 4 + dir`) of the walk with an obstacle added at
+/// `extra` (or `-1`), or `None` when the walk loops.
+walk : Grid -> Int -> Option Cells
+let walk grid extra =
+  go : Int -> Int -> Int -> Cells -> Option Cells
+  let rec go x y dir states =
+    let state = (y * grid.width + x) * 4 + dir
+    if OrderedSet.member state states then
+      None
+    else
+      let seen = OrderedSet.insert state states
+      let (dx, dy) = step dir
+      let nx = x + dx
+      let ny = y + dy
+      let next = ny * grid.width + nx
+      if nx < 0 || ny < 0 || nx >= grid.width || ny >= grid.height then
+        Some seen
+      else if next == extra || List.get next grid.blocked == Some true then
+        go x y ((dir + 1) % 4) seen
+      else
+        go nx ny dir seen
+  go (grid.start % grid.width) (grid.start / grid.width) 0 OrderedSet.empty
+
+/// `<part1> <part2>` for the grid.
+solve : Grid -> String
+let solve grid =
+  let states = Option.with_default OrderedSet.empty (walk grid (-1))
+  let path =
+    OrderedSet.to_seq states
+    |> Seq.fold (fun cells s -> OrderedSet.insert (s / 4) cells) OrderedSet.empty
+  let loops =
+    OrderedSet.to_seq path
+    |> Seq.fold (fun n c -> if c != grid.start && Option.is_none (walk grid c) then n + 1 else n) 0
+  "\{show (OrderedSet.size path)} \{show loops}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve (parse text))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

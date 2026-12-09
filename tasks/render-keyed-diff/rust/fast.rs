@@ -57,9 +57,9 @@ struct Differ {
 }
 
 impl Differ {
-    fn snapshot(&mut self, list: &[u32], store: &Store) {
-        self.generation += 1;
-        let size = store.labels.len() + 4096;
+    /// Grows the id-indexed arrays to cover every id created so far.
+    fn cover(&mut self, store: &Store) {
+        let size = store.labels.len();
         for v in [
             &mut self.old_stamp,
             &mut self.new_stamp,
@@ -67,9 +67,14 @@ impl Differ {
             &mut self.old_version,
         ] {
             if v.len() < size {
-                v.resize(size, 0);
+                v.resize(size.next_power_of_two(), 0);
             }
         }
+    }
+
+    fn snapshot(&mut self, list: &[u32], store: &Store) {
+        self.generation += 1;
+        self.cover(store);
         for (i, &id) in list.iter().enumerate() {
             let id = id as usize;
             self.old_stamp[id] = self.generation;
@@ -79,6 +84,7 @@ impl Differ {
     }
 
     fn diff(&mut self, old: &[u32], new: &[u32], store: &Store) {
+        self.cover(store);
         let g = self.generation;
         for &id in new {
             self.new_stamp[id as usize] = g;

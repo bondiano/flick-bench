@@ -90,7 +90,9 @@ pub fn commit() -> String {
     })
 }
 
-/// ns per instruction for every Flick interpreter row measured at both scales.
+/// ns per instruction for every Flick interpreter row measured at both scales
+/// of a pair (`small`/`small2` or `bench`/`bench2`): the slope cancels startup,
+/// image loading and std initialization.
 pub fn ns_per_instr(rows: &[Row]) -> BTreeMap<String, f64> {
     let dispatches = |r: &Row| {
         r.vm_stats
@@ -101,11 +103,11 @@ pub fn ns_per_instr(rows: &[Row]) -> BTreeMap<String, f64> {
     let mut out = BTreeMap::new();
     for a in rows
         .iter()
-        .filter(|r| r.variant == "vm-interp" && r.scale == "bench")
+        .filter(|r| r.variant == "vm-interp" && matches!(r.scale.as_str(), "small" | "bench"))
     {
         let Some(b) = rows.iter().find(|r| {
             r.variant == a.variant
-                && r.scale == "bench2"
+                && r.scale == format!("{}2", a.scale)
                 && r.task == a.task
                 && r.level == a.level
                 && r.threads == a.threads
@@ -117,7 +119,7 @@ pub fn ns_per_instr(rows: &[Row]) -> BTreeMap<String, f64> {
             && db > da
         {
             out.insert(
-                format!("{}/{}", a.task, a.level),
+                format!("{}/{}@{}", a.task, a.level, a.scale),
                 (cb - ca) * 1e6 / (db - da),
             );
         }
@@ -190,7 +192,7 @@ pub fn markdown(rows: &[Row], ns: &BTreeMap<String, f64>) -> String {
     if !ns.is_empty() {
         let _ = writeln!(
             out,
-            "\n### Flick VM interpreter, ns per instruction (bench → bench2 slope)\n"
+            "\n### Flick VM interpreter, ns per instruction (slope between the two scales of a pair)\n"
         );
         for (k, v) in ns {
             let _ = writeln!(out, "- {k}: {v:.1}");
