@@ -1,0 +1,69 @@
+/// aoc2025-d07, idiomatic: a persistent map from beam column to its number
+/// of paths, rebuilt for every row of the grid.
+///
+/// The map is an `OrderedMap`, not a `HashMap`: on the VM target a `HashMap`
+/// insert or lookup is linear in the map's size (flick-lang#1835). The grid
+/// is a list of splitter flags made from the input's bytes, not
+/// `String.lines` and `String.char_at`: on the VM every string index copies
+/// the whole string, which makes both linear per call and `String.lines`
+/// quadratic. The flags are mapped once because on Go a `List.get` on the
+/// list `Bytes.from_string` returns converts the whole list on every call.
+module App.Main exposing (main)
+
+import Bytes
+import OrderedMap exposing (OrderedMap)
+
+/// Beam column to the number of paths that reach it, modulo `p`.
+type alias Beams = OrderedMap Int Int
+
+/// Whether each byte of the input is a splitter `^` (cell `x` of row `y` at
+/// `y * (width + 1) + x`) and the width of a row.
+type alias Grid = { splitter : List Bool; width : Int }
+
+p : Int
+let p = 1000003
+
+/// `beams` with `paths` more paths reaching column `x`.
+add : Int -> Int -> Beams -> Beams
+let add x paths beams =
+  let n = Option.with_default 0 (OrderedMap.get x beams)
+  OrderedMap.insert x ((n + paths) % p) beams
+
+/// The splitters hit so far and the beams after moving down into row `y`.
+down : Grid -> (Int, Beams) -> Int -> (Int, Beams)
+let down grid acc y =
+  let (hit, beams) = acc
+  let base = y * (grid.width + 1)
+  OrderedMap.to_seq beams
+  |> Seq.fold
+    (fun (h, next) (x, paths) ->
+      if List.get (base + x) grid.splitter == Some true then
+        (h + 1, add (x + 1) paths (add (x - 1) paths next))
+      else
+        (h, add x paths next))
+    (hit, OrderedMap.empty)
+
+/// `<part1> <part2>` for the input text, whose lines all end with `\n`.
+solve : String -> String
+let solve text =
+  let grid = {
+    splitter = List.map (== 94) (Bytes.from_string text)
+    width = Option.with_default 0 (String.index_of "\n" text)
+  }
+  let height = String.length text / (grid.width + 1)
+  let start = Option.with_default 0 (String.index_of "S" text)
+  let (hit, beams) =
+    List.range 1 height |> List.fold_left (down grid) (0, OrderedMap.insert start 1 OrderedMap.empty)
+  let total = OrderedMap.to_seq beams |> Seq.fold (fun t (_, paths) -> (t + paths) % p) 0
+  "\{show hit} \{show total}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}
