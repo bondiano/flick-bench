@@ -1,0 +1,13 @@
+id = "aoc2024-d16"
+class = "aoc"
+title = "Weighted maze"
+source = "https://adventofcode.com/2024/day/16"
+generator = "maze"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { seed = 1, size = 21 }
+bench = { seed = 1, size = 141 }
+bench2 = { seed = 1, size = 201 }
+small = { seed = 1, size = 71 }
+small2 = { seed = 1, size = 99 }

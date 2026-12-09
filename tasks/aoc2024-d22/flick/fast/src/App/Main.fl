@@ -1,0 +1,64 @@
+/// aoc2024-d22, fast: one mutable cell per sequence of four changes for the
+/// totals and one for the buyer stamps, indexed by a rolling base-19 number
+/// of the last four changes, so a new buyer needs no clearing.
+///
+/// The loop over buyers stays inside `solve`: on vm-native (Flick 0.3.0
+/// and main) a function that takes the two lists of 19^4 cells costs about
+/// a minute per call, since its Tier-2 region copies the lists in.
+module App.Main exposing (main)
+
+/// `19^4`: the number of sequences of four changes in `-9 .. 9`.
+seqs : Int
+let seqs = 130321
+
+/// The secret after `s`, without masks: each shifted operand is cut first
+/// to the bits that survive `mod 2^24`, so no value leaves 24 bits.
+next : Int -> Int
+let next s =
+  let a = Int.bit_xor s (s % 262144 * 64)
+  let b = Int.bit_xor a (a / 32)
+  Int.bit_xor b (b % 8192 * 2048)
+
+/// `<part1> <part2>` for the initial secrets.
+solve : List Int ->{} String
+let solve initials =
+  let totals = List.map_effect (fun _ -> Ref.make 0) (List.range 0 seqs)
+  // stamps[k] == buyer marks sequence k as already offered by this buyer
+  let stamps = List.map_effect (fun _ -> Ref.make 0) (List.range 0 seqs)
+  let mut sum = 0
+  let mut buyer = 0
+  for initial <- initials do
+    buyer = buyer + 1
+    let mut s = initial
+    let mut price = s % 10
+    let mut key = 0
+    let mut i = 0
+    while i < 2000 do
+      s = next s
+      let p = s % 10
+      key = (key * 19 + p + 9 - price) % seqs
+      price = p
+      let stamp = if i >= 3 then List.get key stamps else None
+      match stamp with
+      | Some st when Ref.get st != buyer ->
+        Ref.set st buyer
+        match List.get key totals with
+        | Some total -> Ref.set total (Ref.get total + p)
+        | None -> ()
+      | _ -> ()
+      i = i + 1
+    sum = (sum + s) % 1000003
+  let mut best = 0
+  for total <- totals do best = Int.max best (Ref.get total)
+  "\{show sum} \{show best}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve (String.lines text |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

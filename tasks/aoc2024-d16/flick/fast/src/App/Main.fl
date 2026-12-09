@@ -1,0 +1,179 @@
+/// aoc2024-d16, fast: costs in mutable cells indexed by state
+/// `cell * 4 + facing`, with `cell = y * (W + 1) + x` on the input text, and
+/// a hand-written binary heap. A heap key `cost * 4·W·H + state` does not
+/// fit a 32-bit `Int`, so the heap keeps costs and states in two parallel
+/// arrays of cells, grown by doubling.
+///
+/// Sizes are kept in `Int`s rather than read with `List.length`, which takes
+/// time linear in the list on the VM.
+module App.Main exposing (main)
+
+/// A cost no state reaches.
+unseen : Int
+let unseen = 2147483647
+
+/// The puzzle: whether each cell holds a wall, the number of cells, the row
+/// stride, the start and the end cell.
+type alias Maze = { walls : List Bool; size : Int; stride : Int; start : Int; finish : Int }
+
+/// A binary min-heap of `len` entries in arrays of `capacity` cells: entry
+/// `i` has cost `costs[i]` and state `states[i]`.
+type alias Heap = {
+  costs : Ref (List (Ref Int))
+  states : Ref (List (Ref Int))
+  len : Ref Int
+  capacity : Ref Int
+}
+
+/// `n` fresh cells holding `value`.
+cells : Int -> Int ->{} List (Ref Int)
+let cells n value = List.map_effect (fun _ -> Ref.make value) (List.range 0 n)
+
+/// The value of cell `i`.
+at : List (Ref Int) -> Int ->{} Int
+let at cs i =
+  match List.get i cs with
+  | Some c -> Ref.get c
+  | None -> unseen
+
+/// Sets cell `i` to `value`.
+put : List (Ref Int) -> Int -> Int ->{} Unit
+let put cs i value =
+  match List.get i cs with
+  | Some c -> Ref.set c value
+  | None -> ()
+
+/// The maze of the input text, whose lines all end with `\n`.
+parse : String ->{} Maze
+let parse text =
+  let codes = List.map (String.char_code_at _ text) (List.range 0 (String.length text))
+  {
+    walls = List.map (== Some 35) codes
+    size = String.length text
+    stride = Option.with_default 0 (String.index_of "\n" text) + 1
+    start = Option.with_default 0 (String.index_of "S" text)
+    finish = Option.with_default 0 (String.index_of "E" text)
+  }
+
+/// Adds the entry `(cost, state)`, doubling the arrays when they are full.
+push : Heap -> Int -> Int ->{} Unit
+let push h cost state =
+  let n = Ref.get h.len
+  let capacity = Ref.get h.capacity
+  if n == capacity then {
+    Ref.set h.costs (Ref.get h.costs ++ cells capacity 0)
+    Ref.set h.states (Ref.get h.states ++ cells capacity 0)
+    Ref.set h.capacity (2 * capacity)
+  }
+  let costs = Ref.get h.costs
+  let states = Ref.get h.states
+  let mut i = n
+  while i > 0 do
+    let parent = (i - 1) / 2
+    let pc = at costs parent
+    if pc <= cost then break
+    put costs i pc
+    put states i (at states parent)
+    i = parent
+  put costs i cost
+  put states i state
+  Ref.set h.len (n + 1)
+
+/// Removes the entry at the top: the last entry sifts down from the root.
+drop_top : Heap ->{} Unit
+let drop_top h =
+  let costs = Ref.get h.costs
+  let states = Ref.get h.states
+  let n = Ref.get h.len - 1
+  Ref.set h.len n
+  let cost = at costs n
+  let state = at states n
+  let mut i = 0
+  while 2 * i + 1 < n do
+    let left = 2 * i + 1
+    let child = if left + 1 < n && at costs (left + 1) < at costs left then left + 1 else left
+    let cc = at costs child
+    if cc >= cost then break
+    put costs i cc
+    put states i (at states child)
+    i = child
+  put costs i cost
+  put states i state
+
+/// Lowers state `t` to `cost` and queues it, if that is cheaper.
+relax : List (Ref Int) -> Heap -> Int -> Int ->{} Unit
+let relax dist h t cost =
+  if cost < at dist t then {
+    put dist t cost
+    push h cost t
+  }
+
+/// The cell offset of a step facing `dir`: east, south, west, north, so
+/// turning right adds 1.
+offset : Int -> Int -> Int
+let offset stride dir =
+  match dir with
+  | 0 -> 1
+  | 1 -> stride
+  | 2 -> -1
+  | _ -> -stride
+
+/// The cheapest cost of every state from the `seeds`; `sign` is 1 for steps
+/// forward and -1 for steps backward.
+search : Maze -> Heap -> List Int -> Int ->{} List (Ref Int)
+let search maze h seeds sign =
+  let dist = cells (maze.size * 4) unseen
+  for s <- seeds do relax dist h s 0
+  while Ref.get h.len > 0 do
+    let cost = at (Ref.get h.costs) 0
+    let s = at (Ref.get h.states) 0
+    drop_top h
+    if cost <= at dist s then {
+      let c = s / 4
+      let d = s % 4
+      let ahead = c + sign * offset maze.stride d
+      if List.get ahead maze.walls == Some false then relax dist h (ahead * 4 + d) (cost + 1)
+      relax dist h (c * 4 + (d + 1) % 4) (cost + 1000)
+      relax dist h (c * 4 + (d + 3) % 4) (cost + 1000)
+    }
+  dist
+
+/// `<part1> <part2>` for the maze.
+solve : Maze ->{} String
+let solve maze =
+  let h = {
+    costs = Ref.make (cells 1024 0)
+    states = Ref.make (cells 1024 0)
+    len = Ref.make 0
+    capacity = Ref.make 1024
+  }
+  let forward = search maze h [maze.start * 4] 1
+  let ends = List.map (maze.finish * 4 +) [0, 1, 2, 3]
+  let backward = search maze h ends (-1)
+  let mut best = unseen
+  for s <- ends do if at forward s < best then best = at forward s
+  let mut tiles = 0
+  let mut c = 0
+  while c < maze.size do
+    let mut d = 0
+    while d < 4 do
+      let f = at forward (c * 4 + d)
+      let b = at backward (c * 4 + d)
+      if f != unseen && b != unseen && f + b == best then {
+        tiles = tiles + 1
+        break
+      }
+      d = d + 1
+    c = c + 1
+  "\{show best} \{show tiles}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve (parse text))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

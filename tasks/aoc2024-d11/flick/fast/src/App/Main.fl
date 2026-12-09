@@ -1,0 +1,198 @@
+/// aoc2024-d11, fast: two preallocated open-addressing tables of mutable
+/// cells, swapped every blink and cleared through their list of used slots;
+/// digit counts by comparisons with powers of ten.
+module App.Main exposing (main)
+
+/// Stone value to count modulo `p`, with linear probing. `keys` holds `-1`
+/// in an empty slot; the first `len` cells of `used` are the taken slots.
+type alias Table = {
+  keys : List (Ref Int64)
+  counts : List (Ref Int)
+  used : List (Ref Int)
+  len : Ref Int
+}
+
+p : Int
+let p = 1000003
+
+/// The table size, `2^bits`; tables stay at most half full.
+bits : Int
+let bits = 14
+
+size : Int
+let size = 16384
+
+table : Unit ->{} Table
+let table () = {
+  keys = List.map_effect (fun _ -> Ref.make (-1i64)) (List.range 0 size)
+  counts = List.map_effect (fun _ -> Ref.make 0) (List.range 0 size)
+  used = List.map_effect (fun _ -> Ref.make 0) (List.range 0 (size / 2))
+  len = Ref.make 0
+}
+
+/// The home slot of `key`: the top `bits` bits of a multiplicative hash.
+slot : Int64 -> Int
+let slot key =
+  Int32.wrapping_from_int64 (Int64.shift_right_unsigned (key * -7046029254386353131i64) (64 - bits))
+
+/// Adds `count` stones of value `key`.
+add : Table -> Int64 -> Int ->{} Unit
+let add t key count =
+  let mut i = slot key
+  let mut probing = true
+  while probing do
+    match (List.get i t.keys, List.get i t.counts) with
+    | (Some k, Some c) ->
+      let found = Ref.get k
+      if found == key then {
+        let v = Ref.get c + count
+        Ref.set c (if v >= p then v - p else v)
+        probing = false
+      } else if found == -1i64 then {
+        let len = Ref.get t.len
+        let assert Some u = List.get len t.used as "the table is more than half full"
+        Ref.set k key
+        Ref.set c count
+        Ref.set u i
+        Ref.set t.len (len + 1)
+        probing = false
+      } else
+        i = Int.bit_and (i + 1) (size - 1)
+    | _ -> probing = false
+
+/// Empties `t` through its used slots.
+clear : Table ->{} Unit
+let clear t =
+  let mut j = 0
+  while j < Ref.get t.len do
+    match List.get j t.used with
+    | Some u ->
+      match List.get (Ref.get u) t.keys with
+      | Some k -> Ref.set k (-1i64)
+      | None -> ()
+    | None -> ()
+    j = j + 1
+  Ref.set t.len 0
+
+/// `10^(d / 2)` when `n` has an even number `d` of digits, else `0`.
+half : Int64 -> Int64
+let half n =
+  if n >= 1000000000i64 then
+    half_large n
+  else if n < 10i64 then
+    0i64
+  else if n < 100i64 then
+    10i64
+  else if n < 1000i64 then
+    0i64
+  else if n < 10000i64 then
+    100i64
+  else if n < 100000i64 then
+    0i64
+  else if n < 1000000i64 then
+    1000i64
+  else if n < 10000000i64 then
+    0i64
+  else if n < 100000000i64 then
+    10000i64
+  else
+    0i64
+
+/// `half` of `n >= 10^9`.
+half_large : Int64 -> Int64
+let half_large n =
+  if n < 10000000000i64 then
+    100000i64
+  else if n < 100000000000i64 then
+    0i64
+  else if n < 1000000000000i64 then
+    1000000i64
+  else if n < 10000000000000i64 then
+    0i64
+  else if n < 100000000000000i64 then
+    10000000i64
+  else if n < 1000000000000000i64 then
+    0i64
+  else if n < 10000000000000000i64 then
+    100000000i64
+  else if n < 100000000000000000i64 then
+    0i64
+  else if n < 1000000000000000000i64 then
+    1000000000i64
+  else
+    0i64
+
+/// Fills `next` with the stones of `prev` after one blink.
+blink : Table -> Table ->{} Unit
+let blink prev next =
+  clear next
+  let mut j = 0
+  while j < Ref.get prev.len do
+    match List.get j prev.used with
+    | Some u ->
+      let i = Ref.get u
+      match (List.get i prev.keys, List.get i prev.counts) with
+      | (Some k, Some c) ->
+        let n = Ref.get k
+        let count = Ref.get c
+        if n == 0i64 then
+          add next 1i64 count
+        else {
+          let div = half n
+          if div == 0i64 then
+            add next (n * 2024i64) count
+          else {
+            add next (n / div) count
+            add next (n % div) count
+          }
+        }
+      | _ -> ()
+    | None -> ()
+    j = j + 1
+
+/// The number of stones in `t`, modulo `p`.
+total : Table ->{} Int
+let total t =
+  let mut sum = 0
+  let mut j = 0
+  while j < Ref.get t.len do
+    match List.get j t.used with
+    | Some u ->
+      match List.get (Ref.get u) t.counts with
+      | Some c -> sum = (sum + Ref.get c) % p
+      | None -> ()
+    | None -> ()
+    j = j + 1
+  sum
+
+/// The answer for the input line `K s1 s2 ...`.
+solve : String ->{} String
+let solve text =
+  let assert [k, ...rest] = String.split " " (String.trim text) as "the input is `K s1 s2 ...`"
+  let blinks = Option.with_default 0 (Int.parse k)
+  let mut cur = table ()
+  let mut next = table ()
+  // not `List.filter_map Int64.parse`: a `filter_map` to `Option Int64`
+  // does not compile on the Go target (Flick 0.3.0 and main)
+  for s <- rest do add cur (Option.with_default 0i64 (Int64.parse s)) 1
+  let mut part1 = 0
+  let mut i = 1
+  while i <= blinks do
+    blink cur next
+    let t = cur
+    cur = next
+    next = t
+    if i == 25 then part1 = total cur
+    i = i + 1
+  "\{show part1} \{show (total cur)}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}
