@@ -99,7 +99,7 @@ let append rng nodes =
 replicate : Node -> (List Node, Int) -> (List Node, Int)
 let replicate leader (nodes, truncated) =
   // the local signatures work around a JS/Go backend IR check that rejects
-  // an unannotated local function spreading a record
+  // an unannotated local function spreading a record (#1859)
   step : (Bool, Int) -> Node -> ((Bool, Int), Node)
   let step (stopped, total) node =
     if stopped || node.id == leader.id || node.side != leader.side then
