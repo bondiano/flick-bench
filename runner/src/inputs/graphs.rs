@@ -109,8 +109,13 @@ pub fn dag(seed: u64, layers: usize, width: usize, degree: usize) -> String {
         (fixed[2], layers / 3),
         (fixed[3], 2 * layers / 3),
     ] {
-        let slot = rng.below(width as u64) as usize;
-        layer[at.max(1)][slot] = name;
+        let row = &mut layer[at.max(1)];
+        let mut slot = rng.below(width as u64) as usize;
+        // with few layers two fixed devices may share a layer: never overwrite one
+        while fixed.contains(&row[slot]) {
+            slot = rng.below(width as u64) as usize;
+        }
+        row[slot] = name;
     }
     let mut lines = Vec::new();
     for l in 0..layers {
@@ -182,6 +187,10 @@ mod tests {
         }
         assert!(!text.contains("out:"));
         assert_eq!(text.lines().count(), 1 + 11 * 20);
+        let few = super::dag(1, 3, 2, 1);
+        for n in ["svr:", "you:", "fft:", "dac:"] {
+            assert!(few.contains(n), "{n} with 3 layers");
+        }
     }
 
     #[test]
