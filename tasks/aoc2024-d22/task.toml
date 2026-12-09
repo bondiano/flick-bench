@@ -1,0 +1,13 @@
+id = "aoc2024-d22"
+class = "aoc"
+title = "Pseudorandom prices"
+source = "https://adventofcode.com/2024/day/22"
+generator = "secrets"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { seed = 1, count = 4 }
+bench = { seed = 1, count = 2200 }
+bench2 = { seed = 1, count = 4000 }
+small = { seed = 1, count = 150 }
+small2 = { seed = 1, count = 270 }
