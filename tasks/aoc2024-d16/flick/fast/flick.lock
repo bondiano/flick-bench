@@ -1,0 +1,68 @@
+# Written by `flick install`; do not edit it by hand.
+version = 1
+
+[[package]]
+name = "cli"
+version = "0.3.0"
+source = "git+https://github.com/bondiano/flick-lang?tag=std-v0.3.0&subdir=packages/cli#3abacb47c036ea0abfc2405747603bec1289f9f5"
+checksum = "sha256:1bd9006bb9d9f33131c646cc21fe9adef588c0b44a8cff3c329c6cbb551fea19"
+
+[[package]]
+name = "http"
+version = "0.3.0"
+source = "git+https://github.com/bondiano/flick-lang?tag=std-v0.3.0&subdir=packages/http#3abacb47c036ea0abfc2405747603bec1289f9f5"
+checksum = "sha256:1bd9006bb9d9f33131c646cc21fe9adef588c0b44a8cff3c329c6cbb551fea19"
+
+[[package]]
+name = "js"
+version = "0.3.0"
+source = "git+https://github.com/bondiano/flick-lang?tag=std-v0.3.0&subdir=packages/js#3abacb47c036ea0abfc2405747603bec1289f9f5"
+checksum = "sha256:1bd9006bb9d9f33131c646cc21fe9adef588c0b44a8cff3c329c6cbb551fea19"
+
+[[package]]
+name = "observability"
+version = "0.3.0"
+source = "git+https://github.com/bondiano/flick-lang?tag=std-v0.3.0&subdir=packages/observability#3abacb47c036ea0abfc2405747603bec1289f9f5"
+checksum = "sha256:1bd9006bb9d9f33131c646cc21fe9adef588c0b44a8cff3c329c6cbb551fea19"
+
+[[package]]
+name = "process"
+version = "0.3.0"
+source = "git+https://github.com/bondiano/flick-lang?tag=std-v0.3.0&subdir=packages/process#3abacb47c036ea0abfc2405747603bec1289f9f5"
+checksum = "sha256:1bd9006bb9d9f33131c646cc21fe9adef588c0b44a8cff3c329c6cbb551fea19"
+
+[[package]]
+name = "rpc"
+version = "0.3.0"
+source = "git+https://github.com/bondiano/flick-lang?tag=std-v0.3.0&subdir=packages/rpc#3abacb47c036ea0abfc2405747603bec1289f9f5"
+checksum = "sha256:1bd9006bb9d9f33131c646cc21fe9adef588c0b44a8cff3c329c6cbb551fea19"
+
+[[package]]
+name = "std"
+version = "0.3.0"
+source = "git+https://github.com/bondiano/flick-lang?tag=std-v0.3.0&subdir=packages/std#3abacb47c036ea0abfc2405747603bec1289f9f5"
+checksum = "sha256:1bd9006bb9d9f33131c646cc21fe9adef588c0b44a8cff3c329c6cbb551fea19"
+
+[[package]]
+name = "stream"
+version = "0.3.0"
+source = "git+https://github.com/bondiano/flick-lang?tag=std-v0.3.0&subdir=packages/stream#3abacb47c036ea0abfc2405747603bec1289f9f5"
+checksum = "sha256:1bd9006bb9d9f33131c646cc21fe9adef588c0b44a8cff3c329c6cbb551fea19"
+
+[[package]]
+name = "ui"
+version = "0.3.0"
+source = "git+https://github.com/bondiano/flick-lang?tag=std-v0.3.0&subdir=packages/ui#3abacb47c036ea0abfc2405747603bec1289f9f5"
+checksum = "sha256:1bd9006bb9d9f33131c646cc21fe9adef588c0b44a8cff3c329c6cbb551fea19"
+
+[[backend]]
+id = "flick/go"
+version = "0.3.0"
+sha256 = "3a476644b79a4f2fb902483e31fcc5f86d9c1c6a3e51c7837c9745965bc70103"
+url = "https://github.com/bondiano/flick-lang/releases/download/backend-go-v0.3.0/component.wasm"
+
+[[backend]]
+id = "flick/js"
+version = "0.3.0"
+sha256 = "f8815fab3d994eab6ea8d747fa1a59de88a0e165ce9f5f7c2d56bd2c6ae5220a"
+url = "https://github.com/bondiano/flick-lang/releases/download/backend-js-v0.3.0/component.wasm"
