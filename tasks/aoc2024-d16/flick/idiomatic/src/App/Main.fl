@@ -1,0 +1,109 @@
+/// aoc2024-d16, idiomatic: the std `PriorityQueue` of states by cost and
+/// persistent maps from states to costs. A state is one Int,
+/// `cell * 4 + facing`, with `cell = y * width + x`.
+///
+/// The maps are `OrderedMap`s, not `HashMap`s: on the VM target of Flick
+/// 0.3.0 a `HashMap` insert or lookup is linear in the map's size.
+module App.Main exposing (main)
+
+import OrderedMap exposing (OrderedMap)
+import OrderedSet exposing (OrderedSet)
+import PriorityQueue exposing (PriorityQueue)
+
+/// The cheapest known cost of each state.
+type alias Costs = OrderedMap Int Int
+
+/// The puzzle: whether each cell holds a wall, the width, the start and the
+/// end cell.
+type alias Maze = { walls : List Bool; width : Int; start : Int; finish : Int }
+
+/// The maze of the input lines.
+parse : String -> Maze
+let parse text =
+  let rows = List.filter String.is_non_empty (String.lines text)
+  let cells = List.flat_map String.chars rows
+  {
+    walls = List.map (== "#") cells
+    width = Option.with_default "" (List.head rows) |> String.length
+    start = Option.with_default 0 (List.find_index (== "S") cells)
+    finish = Option.with_default 0 (List.find_index (== "E") cells)
+  }
+
+/// The cell offset of a step facing `dir`: east, south, west, north, so
+/// turning right adds 1.
+offset : Int -> Int -> Int
+let offset width dir =
+  match dir with
+  | 0 -> 1
+  | 1 -> width
+  | 2 -> -1
+  | _ -> -width
+
+/// The states one move away from `state` reached at `cost`, with their
+/// costs; `sign` is 1 for steps forward and -1 for steps backward.
+moves : Maze -> Int -> Int -> Int -> List (Int, Int)
+let moves maze sign state cost =
+  let cell = state / 4
+  let dir = state % 4
+  let left = (cell * 4 + (dir + 3) % 4, cost + 1000)
+  let right = (cell * 4 + (dir + 1) % 4, cost + 1000)
+  let ahead = cell + sign * offset maze.width dir
+  if List.get ahead maze.walls == Some false then
+    [(ahead * 4 + dir, cost + 1), left, right]
+  else
+    [left, right]
+
+/// The queue and costs after offering `state` at `cost`.
+relax : (PriorityQueue Int Int, Costs) -> (Int, Int) -> (PriorityQueue Int Int, Costs)
+let relax (queue, costs) (state, cost) =
+  match OrderedMap.get state costs with
+  | Some old when old <= cost -> (queue, costs)
+  | _ -> (PriorityQueue.push cost state queue, OrderedMap.insert state cost costs)
+
+/// The cheapest cost of every reachable state from the `seeds`; `sign` is 1
+/// for steps forward and -1 for steps backward.
+search : Maze -> List Int -> Int -> Costs
+let search maze seeds sign =
+  go : PriorityQueue Int Int -> Costs -> Costs
+  let rec go queue costs =
+    match PriorityQueue.pop queue with
+    | None -> costs
+    | Some ((cost, state), rest) ->
+      if OrderedMap.get state costs != Some cost then
+        go rest costs
+      else
+        let (queue2, costs2) = List.fold_left relax (rest, costs) (moves maze sign state cost)
+        go queue2 costs2
+  let (queue, costs) =
+    List.fold_left relax (PriorityQueue.empty, OrderedMap.empty) (List.map (_, 0) seeds)
+  go queue costs
+
+/// `<part1> <part2>` for the maze.
+solve : Maze -> String
+let solve maze =
+  let forward = search maze [maze.start * 4] 1
+  let ends = List.map (maze.finish * 4 +) [0, 1, 2, 3]
+  let backward = search maze ends (-1)
+  let best =
+    List.filter_map (OrderedMap.get _ forward) ends
+    |> List.minimum
+    |> Option.with_default 0
+  // a state lies on a cheapest path when its costs from both sides add up to `best`
+  let add cells (state, cost) =
+    if Option.map (+ cost) (OrderedMap.get state backward) == Some best then
+      OrderedSet.insert (state / 4) cells
+    else
+      cells
+  let tiles = OrderedMap.to_seq forward |> Seq.fold add OrderedSet.empty
+  "\{show best} \{show (OrderedSet.size tiles)}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve (parse text))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}
