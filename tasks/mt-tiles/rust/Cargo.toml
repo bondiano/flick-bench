@@ -1,0 +1,13 @@
+[package]
+name = "mt-tiles"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mt-tiles-idiomatic"
+path = "idiomatic.rs"
+
+[[bin]]
+name = "mt-tiles-fast"
+path = "fast.rs"

@@ -1,0 +1,54 @@
+/// mt-tiles, idiomatic: one task per row, at most `T` running at a time
+/// through `parallel_all`; an escape function per pixel, and the partial
+/// `(S, N)` of every row combined once at the end.
+module App.Main exposing (main)
+
+/// `P` of the task.
+p : Int
+let p = 1000003
+
+/// The escape count of the fixed-point point `(cx, cy)`.
+escape : Int -> Int -> Int -> Int
+let escape maxiter cx cy =
+  go : Int -> Int -> Int -> Int
+  let rec go i x y =
+    if i == maxiter then
+      maxiter
+    else
+      let x2 = Int.shift_right (x * x) 12
+      let y2 = Int.shift_right (y * y) 12
+      if x2 + y2 > 16384 then i else go (i + 1) (x2 - y2 + cx) (Int.shift_right (2 * x * y) 12 + cy)
+  go 0 0 0
+
+/// The partial `(S, N)` of row `py`.
+row : Int -> Int -> Int -> Int -> (Int, Int)
+let row width height maxiter py =
+  let cy = -6144 + py * 12288 / height
+  let add (s, n) px =
+    let count = escape maxiter (-10240 + px * 14336 / width) cy
+    ((s + count) % p, if count == maxiter then n + 1 else n)
+  List.fold_left add (0, 0) (List.range 0 width)
+
+/// `<S> <N>` for `width height maxiter` on `threads` workers.
+run : List Int -> Int ->{Async} String
+let run nums threads =
+  let assert [width, height, maxiter] = nums as "the input is `width height maxiter`"
+  let partials =
+    List.range 0 height
+    |> List.map (fun py -> task { row width height maxiter py })
+    |> parallel_all threads
+  let (s, n) = List.fold_left (fun (s, n) (ps, pn) -> ((s + ps) % p, n + pn)) (0, 0) partials
+  "\{show s} \{show n}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ...rest] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    let nums = String.split " " (String.trim text) |> List.filter_map Int.parse
+    let threads = List.head rest |> Option.bind Int.parse |> Option.with_default 1
+    Platform.stdout_line (run nums threads)
+  | _ -> Platform.stdout_line "usage: main <input> [threads]"
+}
