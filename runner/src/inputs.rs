@@ -1,5 +1,6 @@
 //! Input generators named by `generator` in `task.toml`.
 
+mod geometry;
 mod graphs;
 mod lab;
 
@@ -47,6 +48,14 @@ pub fn generate(task: &Task, scale: &str, out: &Path) -> Result<(), String> {
             int("seed")?,
             int("width")? as usize,
             int("height")? as usize,
+        ),
+        "points3d" => geometry::points3d(int("seed")?, int("count")? as usize, int("max")?),
+        "orthogon" => geometry::orthogon(int("seed")?, int("steps")? as usize, int("radius")?),
+        "dag" => graphs::dag(
+            int("seed")?,
+            int("layers")? as usize,
+            int("width")? as usize,
+            int("degree")? as usize,
         ),
         other => return Err(format!("{}: unknown generator `{other}`", task.id)),
     };

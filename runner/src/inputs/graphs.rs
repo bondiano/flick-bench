@@ -82,6 +82,70 @@ pub fn lan(seed: u64, nodes: usize, degree: usize, clique: usize) -> String {
     text
 }
 
+/// A layered directed acyclic graph of devices with three-letter names, one
+/// line `name: a b c` per device with outputs, in random order. `svr` is the
+/// only device of layer 0; `you`, `fft` and `dac` sit in layers `L/4`, `L/3`
+/// and `2L/3` of `layers`; each device links to `degree` distinct devices of
+/// the next two layers (at least one in the next), and the last layer links to
+/// `out`. Layers 1.. hold `width` devices each.
+pub fn dag(seed: u64, layers: usize, width: usize, degree: usize) -> String {
+    let mut rng = Minstd::new(seed);
+    let mut pool: Vec<usize> = (0..26 * 26 * 26).collect();
+    shuffle(&mut rng, &mut pool);
+    let fixed = ["svr", "you", "fft", "dac", "out"].map(id);
+    pool.retain(|n| !fixed.contains(n));
+    let mut names = pool.into_iter();
+    let mut layer: Vec<Vec<usize>> = (0..layers)
+        .map(|l| {
+            let w = if l == 0 { 1 } else { width };
+            (0..w)
+                .map(|_| names.next().expect("enough names"))
+                .collect()
+        })
+        .collect();
+    layer[0][0] = fixed[0];
+    for (name, at) in [
+        (fixed[1], layers / 4),
+        (fixed[2], layers / 3),
+        (fixed[3], 2 * layers / 3),
+    ] {
+        let slot = rng.below(width as u64) as usize;
+        layer[at.max(1)][slot] = name;
+    }
+    let mut lines = Vec::new();
+    for l in 0..layers {
+        for &from in &layer[l] {
+            let outs: Vec<usize> = if l + 1 == layers {
+                vec![fixed[4]]
+            } else {
+                let mut outs = BTreeSet::from([layer[l + 1][rng.below(width as u64) as usize]]);
+                let reach: Vec<usize> = layer[l + 1..(l + 3).min(layers)].concat();
+                while outs.len() < degree.min(reach.len()) {
+                    outs.insert(reach[rng.below(reach.len() as u64) as usize]);
+                }
+                let mut outs: Vec<usize> = outs.into_iter().collect();
+                shuffle(&mut rng, &mut outs);
+                outs
+            };
+            let outs: Vec<String> = outs.into_iter().map(name).collect();
+            lines.push(format!("{}: {}\n", name(from), outs.join(" ")));
+        }
+    }
+    shuffle(&mut rng, &mut lines);
+    lines.concat()
+}
+
+fn id(name: &str) -> usize {
+    name.bytes().fold(0, |n, b| n * 26 + usize::from(b - b'a'))
+}
+
+fn name(id: usize) -> String {
+    let letter = |k: usize| char::from(b'a' + u8::try_from(k % 26).expect("a letter"));
+    [letter(id / 676), letter(id / 26), letter(id)]
+        .iter()
+        .collect()
+}
+
 fn shuffle<T>(rng: &mut Minstd, xs: &mut [T]) {
     for i in (1..xs.len()).rev() {
         xs.swap(i, rng.below(i as u64 + 1) as usize);
@@ -108,6 +172,16 @@ mod tests {
         assert!((0..n * n).all(|i| !floor(i) || degree(i) <= 2));
         assert_eq!(t[(n - 2) * n + 1], b'S');
         assert_eq!(t[n + n - 2], b'E');
+    }
+
+    #[test]
+    fn dag_names_the_fixed_devices() {
+        let text = super::dag(3, 12, 20, 3);
+        for n in ["svr:", "you:", "fft:", "dac:", " out"] {
+            assert!(text.contains(n), "{n}");
+        }
+        assert!(!text.contains("out:"));
+        assert_eq!(text.lines().count(), 1 + 11 * 20);
     }
 
     #[test]
