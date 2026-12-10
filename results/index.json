@@ -79,6 +79,46 @@
    "commit": "0dbfcd6cb76b7f980c4611c72d0be804bbd51267",
    "cpu": "Intel64 Family 6 Model 106 Stepping 6, GenuineIntel",
    "cores": 4
+  },
+  {
+   "file": "ubuntu-latest/2026-12-10-flick-0.3.0-flick-vm-0.3.0-release-v0.3.0-48472659315.json",
+   "runner": "ubuntu-latest",
+   "flick": "flick 0.3.0 / flick-vm 0.3.0 (release v0.3.0)",
+   "date": "2026-12-10",
+   "unix_time": 1796896128,
+   "commit": "54ea1aeac8f097eacf0b0c3504ba27c1c2182d16",
+   "cpu": "AMD EPYC 9V74 80-Core Processor",
+   "cores": 4
+  },
+  {
+   "file": "ubuntu-latest/2026-12-10-flick-0.3.0-flick-vm-0.3.0-main-8924d6fd-48472659315.json",
+   "runner": "ubuntu-latest",
+   "flick": "flick 0.3.0 / flick-vm 0.3.0 (main 8924d6fd)",
+   "date": "2026-12-10",
+   "unix_time": 1796902237,
+   "commit": "54ea1aeac8f097eacf0b0c3504ba27c1c2182d16",
+   "cpu": "AMD EPYC 9V45 96-Core Processor",
+   "cores": 4
+  },
+  {
+   "file": "ubuntu-24.04-arm/2026-12-10-flick-0.3.0-flick-vm-0.3.0-release-v0.3.0-48472659315.json",
+   "runner": "ubuntu-24.04-arm",
+   "flick": "flick 0.3.0 / flick-vm 0.3.0 (release v0.3.0)",
+   "date": "2026-12-10",
+   "unix_time": 1796905433,
+   "commit": "54ea1aeac8f097eacf0b0c3504ba27c1c2182d16",
+   "cpu": "Neoverse-N2",
+   "cores": 4
+  },
+  {
+   "file": "ubuntu-24.04-arm/2026-12-10-flick-0.3.0-flick-vm-0.3.0-main-8924d6fd-48472659315.json",
+   "runner": "ubuntu-24.04-arm",
+   "flick": "flick 0.3.0 / flick-vm 0.3.0 (main 8924d6fd)",
+   "date": "2026-12-10",
+   "unix_time": 1796906080,
+   "commit": "54ea1aeac8f097eacf0b0c3504ba27c1c2182d16",
+   "cpu": "Neoverse-N2",
+   "cores": 4
   }
  ]
 }
