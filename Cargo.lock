@@ -39,6 +39,10 @@ name = "aoc2025-d04"
 version = "0.0.0"
 
 [[package]]
+name = "aoc2025-d05"
+version = "0.0.0"
+
+[[package]]
 name = "aoc2025-d07"
 version = "0.0.0"
 
@@ -52,6 +56,18 @@ version = "0.0.0"
 
 [[package]]
 name = "aoc2025-d11"
+version = "0.0.0"
+
+[[package]]
+name = "dist-crdt"
+version = "0.0.0"
+
+[[package]]
+name = "dist-gossip"
+version = "0.0.0"
+
+[[package]]
+name = "dist-raft"
 version = "0.0.0"
 
 [[package]]
@@ -137,6 +153,18 @@ dependencies = [
 
 [[package]]
 name = "render-keyed-diff"
+version = "0.0.0"
+
+[[package]]
+name = "render-layout"
+version = "0.0.0"
+
+[[package]]
+name = "render-signals"
+version = "0.0.0"
+
+[[package]]
+name = "render-table"
 version = "0.0.0"
 
 [[package]]

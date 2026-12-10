@@ -1,0 +1,13 @@
+[package]
+name = "dist-crdt"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "dist-crdt-idiomatic"
+path = "idiomatic.rs"
+
+[[bin]]
+name = "dist-crdt-fast"
+path = "fast.rs"

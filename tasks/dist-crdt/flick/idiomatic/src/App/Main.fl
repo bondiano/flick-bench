@@ -1,0 +1,133 @@
+/// dist-crdt, idiomatic: replicas in a persistent list, each a record of a
+/// counter list and two maps from element to a set of tags; a merge inserts
+/// every tag of the other replica.
+///
+/// The maps and sets are `OrderedMap`/`OrderedSet`, not `HashMap`/`HashSet`:
+/// on the VM a hash map insert or lookup is linear in its size (#1835).
+module App.Main exposing (main)
+
+import OrderedMap exposing (OrderedMap)
+import OrderedSet exposing (OrderedSet)
+
+/// The tags of each element.
+type alias Tags = OrderedMap Int (OrderedSet Int)
+
+type alias Replica = { counter : List Int; adds : Tags; removed : Tags; seq : Int }
+
+/// The replicas and the random stream.
+type alias World = { replicas : List Replica; state : Int }
+
+/// The checksum modulus.
+p : Int
+let p = 1000003
+
+/// The next minstd draw below `k` and the new state, by Schrage's method so
+/// it stays within 32 bits.
+below : Int -> Int -> (Int, Int)
+let below k s =
+  let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+  let next = if t > 0 then t else t + 2147483647
+  (next % k, next)
+
+/// The tags of element `e`.
+tags_of : Int -> Tags -> OrderedSet Int
+let tags_of e tags = Option.with_default OrderedSet.empty (OrderedMap.get e tags)
+
+/// `into` with every tag of `other` inserted.
+union : OrderedSet Int -> OrderedSet Int -> OrderedSet Int
+let union into other = Seq.fold (OrderedSet.insert _2 _1) into (OrderedSet.to_seq other)
+
+/// `into` with the tags of every element of `other` added.
+union_all : Tags -> Tags -> Tags
+let union_all into other =
+  OrderedMap.to_seq other
+  |> Seq.fold (fun m (e, tags) -> OrderedMap.insert e (union (tags_of e m) tags) m) into
+
+/// Replica `r` with the state of `q` merged in.
+merge : Replica -> Replica -> Replica
+let merge r q = {
+  ...r
+  counter = List.zip_with q.counter Int.max r.counter
+  adds = union_all r.adds q.adds
+  removed = union_all r.removed q.removed
+}
+
+replica_at : Int -> List Replica -> Replica
+let replica_at i replicas =
+  match List.get i replicas with
+  | Some rep -> rep
+  | None -> { counter = []; adds = OrderedMap.empty; removed = OrderedMap.empty; seq = 0 }
+
+/// Replica `r` after operation `k` and the new state.
+apply : Int -> Int -> Int -> List Replica -> Int -> (Replica, Int)
+let apply elements k r replicas s =
+  let rep = replica_at r replicas
+  match k with
+  | _ when k <= 3 ->
+    let (inc, s1) = below 5 s
+    let count = Option.with_default 0 (List.get r rep.counter)
+    ({ ...rep; counter = List.set r (count + 1 + inc) rep.counter }, s1)
+  | _ when k <= 6 ->
+    let (e, s1) = below elements s
+    let seq = rep.seq + 1
+    let added = OrderedSet.insert (r * 1048576 + seq) (tags_of e rep.adds)
+    ({ ...rep; seq = seq; adds = OrderedMap.insert e added rep.adds }, s1)
+  | _ when k <= 8 ->
+    let (e, s1) = below elements s
+    let gone = union (tags_of e rep.removed) (tags_of e rep.adds)
+    ({ ...rep; removed = OrderedMap.insert e gone rep.removed }, s1)
+  | _ ->
+    let (q, s1) = below (List.length replicas) s
+    (if q == r then rep else merge rep (replica_at q replicas), s1)
+
+/// The world after one operation.
+step : Int -> World -> Int -> World
+let step elements world _ =
+  let (r, s1) = below (List.length world.replicas) world.state
+  let (k, s2) = below 10 s1
+  let (rep, s3) = apply elements k r world.replicas s2
+  { replicas = List.set r rep world.replicas; state = s3 }
+
+/// `<V> <C> <D>` of replica 0 once every other replica is merged into it.
+answer : Int -> List Replica -> String
+let answer elements replicas =
+  let first =
+    List.fold_left merge (replica_at 0 replicas) (Option.with_default [] (List.tail replicas))
+  let live e =
+    let gone = tags_of e first.removed
+    OrderedSet.to_seq (tags_of e first.adds)
+    |> Seq.fold (if OrderedSet.member _2 gone then _1 else _1 + 1) 0
+  let (c, d) =
+    List.range 0 elements
+    |> List.fold_left
+      (fun (c, d) e ->
+        let n = live e
+        if n > 0 then (c + 1, (d + (e + 1) * n) % p) else (c, d)
+      )
+      (0, 0)
+  "\{show (List.sum first.counter % p)} \{show c} \{show d}"
+
+/// The answer for `seed replicas ops elements`.
+run : List Int -> String
+let run nums =
+  let assert [seed, n, ops, elements] = nums as "the input is `seed replicas ops elements`"
+  let fresh = {
+    counter = List.repeat n 0
+    adds = OrderedMap.empty
+    removed = OrderedMap.empty
+    seq = 0
+  }
+  let start = { replicas = List.repeat n fresh; state = seed }
+  let w = List.fold_left (step elements) start (List.range 0 ops)
+  answer elements w.replicas
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (run (String.split " " (String.trim text) |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

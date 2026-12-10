@@ -1,0 +1,13 @@
+[package]
+name = "dist-raft"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "dist-raft-idiomatic"
+path = "idiomatic.rs"
+
+[[bin]]
+name = "dist-raft-fast"
+path = "fast.rs"

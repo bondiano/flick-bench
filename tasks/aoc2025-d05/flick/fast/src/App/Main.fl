@@ -1,0 +1,102 @@
+/// aoc2025-d05, fast: the input is read code unit by code unit. Starts and
+/// ends go into two `List Int64`, each sorted with `List.sort` (Flick has no
+/// mutable array to sort in place); one pass over the k-th smallest start
+/// and end finds the gaps between merged ranges; ids are parsed in a loop
+/// and binary-searched without building a list of them.
+///
+/// The merged ranges are records rather than two `List Int64`: on the Go
+/// target, `List.get` on a `List Int64` does not compile (Flick 0.3.0 and
+/// main 09be0b43b).
+module App.Main exposing (main)
+
+/// The inclusive range `lo ..= hi`.
+type alias Span = { lo : Int64; hi : Int64 }
+
+/// The code unit at `i`, `10` past the end.
+unit : String -> Int -> Int
+let unit text i = Option.with_default 10 (String.char_code_at i text)
+
+/// The number whose digits start at `pos`; `pos` then points past the
+/// separator after it.
+next_number : String -> Ref Int ->{} Int64
+let next_number text pos =
+  let mut n = 0i64
+  let mut i = Ref.get pos
+  let mut c = unit text i
+  while c >= 48 do
+    n = n * 10i64 + Int64.from_int (c - 48)
+    i = i + 1
+    c = unit text i
+  Ref.set pos (i + 1)
+  n
+
+/// The start and end of the range line at `pos`, which then points to the
+/// next line.
+next_range : String -> Ref Int ->{} (Int64, Int64)
+let next_range text pos =
+  let a = next_number text pos
+  (a, next_number text pos)
+
+/// The merged ranges from the sorted starts and ends. The k-th smallest
+/// start never exceeds the k-th smallest end, so a merged range ends at end
+/// `k - 1` exactly when start `k` lies past it.
+sweep : List Int64 -> List Int64 -> List Span
+let sweep starts ends =
+  match List.zip starts ends with
+  | [(s0, e0), ...rest] ->
+    // the state is the start of the open merged range and the previous end
+    let step (open, prev) (s, e) =
+      if s > prev then ((s, e), Some { lo = open; hi = prev }) else ((open, e), None)
+    let ((open, last), closed) = List.map_accum (s0, e0) step rest
+    List.get_somes closed ++ [{ lo = open; hi = last }]
+  | [] -> []
+
+/// `<part1> <part2>` for the input.
+solve : String ->{} String
+let solve text =
+  let split = Option.with_default 0 (String.index_of "\n\n" text)
+  let mut r = 0
+  let mut i = 0
+  while i <= split do
+    if unit text i == 10 then r = r + 1
+    i = i + 1
+  let pos = Ref.make 0
+  let pairs = List.map_effect (fun _ -> next_range text pos) (List.range 0 r)
+  let merged = sweep (List.sort (List.map (fun (a, _) -> a) pairs)) (List.sort (List.map (fun (_, b) -> b) pairs))
+  // computed once: `List.length` is linear on the VM (flick-lang#1841)
+  let m = List.length merged
+  let len = String.length text
+  let mut fresh = 0
+  let mut id = 0i64
+  i = split + 2
+  while i < len do
+    let c = unit text i
+    if c == 10 then {
+      // lo becomes the number of merged ranges starting at or before id
+      let mut lo = 0
+      let mut hi = m
+      while lo < hi do
+        let mid = (lo + hi) / 2
+        match List.get mid merged with
+        | Some s when s.lo <= id -> lo = mid + 1
+        | _ -> hi = mid
+      match List.get (lo - 1) merged with
+      | Some s when id <= s.hi -> fresh = fresh + 1
+      | _ -> ()
+      id = 0i64
+    } else
+      id = id * 10i64 + Int64.from_int (c - 48)
+    i = i + 1
+  let total = List.fold_left (fun sum s -> sum + (s.hi - s.lo + 1i64)) 0i64 merged
+  "\{show fresh} \{show total}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (solve text)
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

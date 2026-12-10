@@ -1,0 +1,262 @@
+/// render-signals, fast: forward and reverse edges in flat CSR arrays, a
+/// binary min-heap of ids, and per-batch stamps for "written" and "queued"
+/// instead of clearing, all in preallocated mutable cells.
+///
+/// Sizes are kept in `Int`s rather than read with `List.length`, which takes
+/// time linear in the list on the VM (flick-lang#1841).
+module App.Main exposing (main)
+
+/// The checksum modulus.
+p : Int
+let p = 1000003
+
+/// The graph. Derived signal `j` (id `sources + j`) has operation `op[j]` and
+/// reads `dep[start[j] .. start[j + 1] - 1]`; the dependents of signal `i`
+/// are `rev[rev_start[i] .. rev_start[i + 1] - 1]`.
+type alias Graph = {
+  sources : Int
+  values : List (Ref Int)
+  start : List (Ref Int)
+  dep : List (Ref Int)
+  op : List (Ref Int)
+  rev_start : List (Ref Int)
+  rev : List (Ref Int)
+}
+
+/// The propagation of a batch: the stamp of the batch each signal was last
+/// queued in, the heap of `size` ids, the current batch and the hash.
+type alias Run = {
+  queued : List (Ref Int)
+  heap : List (Ref Int)
+  size : Ref Int
+  stamp : Ref Int
+  hash : Ref Int
+}
+
+/// `n` fresh cells holding `value`.
+cells : Int -> Int ->{} List (Ref Int)
+let cells n value = List.map_effect (fun _ -> Ref.make value) (List.range 0 n)
+
+/// The value of cell `i`.
+at : List (Ref Int) -> Int ->{} Int
+let at cs i =
+  match List.get i cs with
+  | Some c -> Ref.get c
+  | None -> 0
+
+/// Sets cell `i` to `value`.
+put : List (Ref Int) -> Int -> Int ->{} Unit
+let put cs i value =
+  match List.get i cs with
+  | Some c -> Ref.set c value
+  | None -> ()
+
+/// The next minstd draw below `k`, by Schrage's method so it stays within
+/// 32 bits.
+below : Ref Int -> Int ->{} Int
+let below rng k =
+  let s = Ref.get rng
+  let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+  let next = if t > 0 then t else t + 2147483647
+  Ref.set rng next
+  next % k
+
+/// The value of derived signal `i` from the current values of its
+/// dependencies.
+eval : Graph -> Int ->{} Int
+let eval g i =
+  let j = i - g.sources
+  let lo = at g.start j
+  let hi = at g.start (j + 1)
+  match at g.op j with
+  | 0 ->
+    let mut sum = 0
+    let mut e = lo
+    while e < hi do
+      sum = sum + at g.values (at g.dep e)
+      e = e + 1
+    sum % 1000
+  | 1 ->
+    let mut best = 0
+    let mut e = lo
+    while e < hi do
+      best = Int.max best (at g.values (at g.dep e))
+      e = e + 1
+    best
+  | _ -> (3 * at g.values (at g.dep lo) + at g.values (at g.dep (hi - 1))) % 1000
+
+/// Adds id `x` to the heap.
+push : Run -> Int ->{} Unit
+let push run x =
+  let heap = run.heap
+  let mut i = Ref.get run.size
+  Ref.set run.size (i + 1)
+  while i > 0 do
+    let up = (i - 1) / 2
+    let top = at heap up
+    if top <= x then break
+    put heap i top
+    i = up
+  put heap i x
+
+/// Removes and returns the least id of the heap: the last id sifts down
+/// from the root.
+pop : Run ->{} Int
+let pop run =
+  let heap = run.heap
+  let least = at heap 0
+  let n = Ref.get run.size - 1
+  Ref.set run.size n
+  let last = at heap n
+  let mut i = 0
+  while 2 * i + 1 < n do
+    let left = 2 * i + 1
+    let child = if left + 1 < n && at heap (left + 1) < at heap left then left + 1 else left
+    let c = at heap child
+    if c >= last then break
+    put heap i c
+    i = child
+  put heap i last
+  least
+
+/// Adds changed signal `i` to the hash and queues its dependents that are
+/// not queued in this batch yet.
+changed : Graph -> Run -> Int ->{} Unit
+let changed g run i =
+  Ref.set run.hash ((Ref.get run.hash + (i + 1) * (at g.values i + 1)) % p)
+  let b = Ref.get run.stamp
+  let hi = at g.rev_start (i + 1)
+  let mut e = at g.rev_start i
+  while e < hi do
+    let d = at g.rev e
+    if at run.queued d != b then {
+      put run.queued d b
+      push run d
+    }
+    e = e + 1
+
+/// The graph drawn from `rng` with `n` signals.
+build : Ref Int -> Int ->{} Graph
+let build rng n =
+  let sources = n / 8
+  let m = n - sources
+  let values = cells n 0
+  let mut i = 0
+  while i < sources do
+    put values i (below rng 1000)
+    i = i + 1
+  let start = cells (m + 1) 0
+  let dep = cells (3 * m) 0
+  let op = cells m 0
+  let rev_start = cells (n + 1) 0
+  let mut edges = 0
+  while i < n do
+    let k = 1 + below rng 3
+    let mut t = 0
+    while t < k do
+      let d = below rng i
+      put dep edges d
+      put rev_start (d + 1) (at rev_start (d + 1) + 1)
+      edges = edges + 1
+      t = t + 1
+    put start (i - sources + 1) edges
+    put op (i - sources) (below rng 3)
+    i = i + 1
+  i = 0
+  while i < n do
+    put rev_start (i + 1) (at rev_start (i + 1) + at rev_start i)
+    i = i + 1
+  let fill = cells n 0
+  i = 0
+  while i < n do
+    put fill i (at rev_start i)
+    i = i + 1
+  let rev = cells edges 0
+  let mut j = 0
+  while j < m do
+    let mut e = at start j
+    while e < at start (j + 1) do
+      let d = at dep e
+      put rev (at fill d) (sources + j)
+      put fill d (at fill d + 1)
+      e = e + 1
+    j = j + 1
+  let g = {
+    sources = sources
+    values = values
+    start = start
+    dep = dep
+    op = op
+    rev_start = rev_start
+    rev = rev
+  }
+  i = sources
+  while i < n do
+    put values i (eval g i)
+    i = i + 1
+  g
+
+/// The answer for `seed signals batches batch`.
+run : List Int ->{} String
+let run nums =
+  let assert [seed, n, batches, count] = nums as "the input is `seed signals batches batch`"
+  let rng = Ref.make seed
+  let g = build rng n
+  let values = g.values
+  let written = cells g.sources (-1)
+  let before = cells g.sources 0
+  let touched = cells count 0
+  let r = {
+    queued = cells n (-1)
+    heap = cells n 0
+    size = Ref.make 0
+    stamp = Ref.make 0
+    hash = Ref.make 0
+  }
+  let mut recomputed = 0
+  let mut b = 0
+  while b < batches do
+    Ref.set r.stamp b
+    let mut fresh = 0
+    let mut w = 0
+    while w < count do
+      let s = below rng g.sources
+      if at written s != b then {
+        put written s b
+        put before s (at values s)
+        put touched fresh s
+        fresh = fresh + 1
+      }
+      put values s (below rng 1000)
+      w = w + 1
+    let mut t = 0
+    while t < fresh do
+      let s = at touched t
+      if at values s != at before s then changed g r s
+      t = t + 1
+    while Ref.get r.size > 0 do
+      let i = pop r
+      recomputed = recomputed + 1
+      let v = eval g i
+      if v != at values i then {
+        put values i v
+        changed g r i
+      }
+    b = b + 1
+  let mut f = 0
+  let mut i = 0
+  while i < n do
+    f = (f + (i + 1) * at values i) % p
+    i = i + 1
+  "\{show recomputed} \{show (Ref.get r.hash)} \{show f}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (run (String.split " " (String.trim text) |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

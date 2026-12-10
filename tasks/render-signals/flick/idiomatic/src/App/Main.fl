@@ -1,0 +1,148 @@
+/// render-signals, idiomatic: a list of derived-signal records and a list of
+/// dependent lists, persistent maps for the values and each batch's writes,
+/// and a persistent sorted set of ids as the priority queue (it also records
+/// what is queued).
+///
+/// The maps and the set are `OrderedMap`/`OrderedSet`, not `HashMap`/
+/// `HashSet`: on the VM a hash map insert or lookup is linear in its size
+/// (flick-lang#1835).
+module App.Main exposing (main)
+
+import OrderedMap exposing (OrderedMap)
+import OrderedSet exposing (OrderedSet)
+
+/// A derived signal: its dependencies and its operation.
+type alias Derived = { deps : List Int; op : Int }
+
+/// The graph: the number of sources, the derived signals by `id - sources`
+/// and the dependents of every signal by id.
+type alias Graph = { sources : Int; derived : List Derived; dependents : List (List Int) }
+
+/// What every batch reads and replaces: the random state, the values, the
+/// number of recomputations and the hash.
+type alias World = { rng : Int; values : OrderedMap Int Int; r : Int; h : Int }
+
+/// The checksum modulus.
+p : Int
+let p = 1000003
+
+/// The next minstd state and its draw below `k`, by Schrage's method so it
+/// stays within 32 bits.
+draw : Int -> Int -> (Int, Int)
+let draw k s =
+  let t = 48271 * (s % 44488) - 3399 * (s / 44488)
+  let next = if t > 0 then t else t + 2147483647
+  (next, next % k)
+
+/// The derived signal `i` drawn from state `s`: `k`, its dependencies, then
+/// its operation.
+draw_derived : Int -> Int -> (Int, Derived)
+let draw_derived s i =
+  let (s1, k) = draw 3 s
+  let (s2, deps) = List.map_accum s1 (fun st _ -> draw i st) (List.range 0 (k + 1))
+  let (s3, op) = draw 3 s2
+  (s3, { deps = deps; op = op })
+
+value : OrderedMap Int Int -> Int -> Int
+let value values i = Option.with_default 0 (OrderedMap.get i values)
+
+dependents_of : OrderedMap Int (List Int) -> Int -> List Int
+let dependents_of edges i = Option.with_default [] (OrderedMap.get i edges)
+
+/// The dependents of every signal with those of derived signal `(i, d)`
+/// added.
+add_edges : OrderedMap Int (List Int) -> (Int, Derived) -> OrderedMap Int (List Int)
+let add_edges edges (i, d) =
+  List.fold_left (fun m dep -> OrderedMap.insert dep ([i] ++ dependents_of m dep) m) edges d.deps
+
+/// The value of `d` from the current values of its dependencies.
+eval : OrderedMap Int Int -> Derived -> Int
+let eval values d =
+  let vals = List.map (value values) d.deps
+  match d.op with
+  | 0 -> List.sum vals % 1000
+  | 1 -> Option.with_default 0 (List.maximum vals)
+  | _ ->
+    (3 * Option.with_default 0 (List.head vals) + Option.with_default 0 (List.last vals)) % 1000
+
+/// The world and queue after signal `i` changed to `v`: the value stored,
+/// the hash updated and its dependents queued.
+changed : Graph -> (World, OrderedSet Int) -> Int -> Int -> (World, OrderedSet Int)
+let changed g (w, queue) i v =
+  let dependents = Option.with_default [] (List.get i g.dependents)
+  (
+    { ...w; values = OrderedMap.insert i v w.values; h = (w.h + (i + 1) * (v + 1)) % p },
+    List.fold_left (OrderedSet.insert _2 _1) queue dependents,
+  )
+
+/// Applies the write of `v` to source `s`, if it changes it.
+write : Graph -> (World, OrderedSet Int) -> (Int, Int) -> (World, OrderedSet Int)
+let write g (w, queue) (s, v) =
+  if value w.values s == v then (w, queue) else changed g (w, queue) s v
+
+/// Recomputes the queued signals in increasing id order.
+drain : Graph -> (World, OrderedSet Int) -> World
+let rec drain g (w, queue) =
+  match OrderedSet.min queue with
+  | None -> w
+  | Some i ->
+    let rest = OrderedSet.remove i queue
+    let v =
+      match List.get (i - g.sources) g.derived with
+      | Some d -> eval w.values d
+      | None -> value w.values i
+    let counted = { ...w; r = w.r + 1 }
+    if v == value w.values i then
+      drain g (counted, rest)
+    else
+      drain g (changed g (counted, rest) i v)
+
+/// The world after a batch of `count` writes; a later write to the same
+/// source replaces an earlier one.
+batch : Graph -> Int -> World -> World
+let batch g count w =
+  let add (s, writes) _ =
+    let (s1, src) = draw g.sources s
+    let (s2, v) = draw 1000 s1
+    (s2, OrderedMap.insert src v writes)
+  let (rng, writes) = List.fold_left add (w.rng, OrderedMap.empty) (List.range 0 count)
+  let start = OrderedMap.to_seq writes |> Seq.fold (write g) ({ ...w; rng = rng }, OrderedSet.empty)
+  drain g start
+
+/// The answer for `seed signals batches batch`.
+run : List Int -> String
+let run nums =
+  let assert [seed, n, batches, count] = nums as "the input is `seed signals batches batch`"
+  let sources = n / 8
+  let (s1, initial) = List.map_accum seed (fun s _ -> draw 1000 s) (List.range 0 sources)
+  let (s2, derived) = List.map_accum s1 draw_derived (List.range sources n)
+  let ids = List.map_indexed (fun j d -> (sources + j, d)) derived
+  let source_values =
+    List.map_indexed (fun i v -> (i, v)) initial
+    |> List.fold_left (fun vs (i, v) -> OrderedMap.insert i v vs) OrderedMap.empty
+  let values =
+    List.fold_left (fun vs (i, d) -> OrderedMap.insert i (eval vs d) vs) source_values ids
+  let edges = List.fold_left add_edges OrderedMap.empty ids
+  let g = {
+    sources = sources
+    derived = derived
+    dependents = List.map (dependents_of edges) (List.range 0 n)
+  }
+  let w =
+    List.fold_left
+      (fun w _ -> batch g count w)
+      { rng = s2; values = values; r = 0; h = 0 }
+      (List.range 0 batches)
+  let f = OrderedMap.to_seq w.values |> Seq.fold (fun f (i, v) -> (f + (i + 1) * v) % p) 0
+  "\{show w.r} \{show w.h} \{show f}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (run (String.split " " (String.trim text) |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

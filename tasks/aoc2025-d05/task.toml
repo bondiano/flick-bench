@@ -1,0 +1,13 @@
+id = "aoc2025-d05"
+class = "aoc"
+title = "Fresh ingredient ranges"
+source = "https://adventofcode.com/2025/day/5"
+generator = "intervals"
+fast-same-as-idiomatic = []
+
+[scales]
+check = { seed = 1, ranges = 60, ids = 300 }
+bench = { seed = 1, ranges = 200, ids = 50000 }
+bench2 = { seed = 1, ranges = 400, ids = 100000 }
+small = { seed = 1, ranges = 200, ids = 20000 }
+small2 = { seed = 1, ranges = 300, ids = 40000 }

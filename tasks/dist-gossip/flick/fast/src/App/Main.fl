@@ -1,0 +1,78 @@
+/// dist-gossip, fast: the node masks and this round's deliveries are two
+/// lists of mutable cells allocated once, the minstd step is inlined, and a
+/// running count of complete nodes is kept by injection and delivery.
+module App.Main exposing (main)
+
+/// Ors `bits` into `cell`: 1 when that makes it `full`, otherwise 0.
+merge : Ref Int -> Int -> Int ->{} Int
+let merge cell bits full =
+  let was = Ref.get cell
+  let now = Int.bit_or was bits
+  Ref.set cell now
+  if was != full && now == full then 1 else 0
+
+/// Merges this round's deliveries into `known` and clears them: the number
+/// of nodes they complete.
+deliver : List (Ref Int) -> List (Ref Int) -> Int ->{} Int
+let deliver known incoming full =
+  let mut completed = 0
+  let mut i = 0
+  for inc <- incoming do
+    let got = Ref.get inc
+    if got != 0 then {
+      Ref.set inc 0
+      match List.get i known with
+      | Some cell -> completed = completed + merge cell got full
+      | None -> ()
+    }
+    i = i + 1
+  completed
+
+/// `<rounds> <messages>` for `seed nodes fanout rumors`.
+run : List Int ->{} String
+let run nums =
+  let assert [seed, nodes, fanout, rumors] = nums as "the input is `seed nodes fanout rumors`"
+  let full = Int.shift_left 1 rumors - 1
+  let known = List.map_effect (fun _ -> Ref.make 0) (List.range 0 nodes)
+  let incoming = List.map_effect (fun _ -> Ref.make 0) (List.range 0 nodes)
+  let mut s = seed
+  let mut complete = 0
+  let mut messages = 0
+  let mut t = 0
+  let mut running = true
+  while running do
+    if t < rumors then
+      match List.get (t * 7919 % nodes) known with
+      | Some cell -> complete = complete + merge cell (Int.shift_left 1 t) full
+      | None -> ()
+    for cell <- known do
+      let m = Ref.get cell
+      if m != 0 then {
+        let mut k = 0
+        while k < fanout do
+          let a = 48271 * (s % 44488) - 3399 * (s / 44488)
+          let peer = if a > 0 then a else a + 2147483647
+          let b = 48271 * (peer % 44488) - 3399 * (peer / 44488)
+          s = if b > 0 then b else b + 2147483647
+          if s % 16 != 0 then
+            match List.get (peer % nodes) incoming with
+            | Some inc -> Ref.set inc (Int.bit_or (Ref.get inc) m)
+            | None -> ()
+          k = k + 1
+        messages = messages + fanout
+      }
+    complete = complete + deliver known incoming full
+    t = t + 1
+    if t >= rumors && complete == nodes then running = false
+  "\{show t} \{show messages}"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () = provide File.node {
+  match Platform.args () with
+  | [path, ..._] ->
+    let text =
+      try File.read_text path with
+      | File.ReadError _ -> ""
+    Platform.stdout_line (run (String.split " " (String.trim text) |> List.filter_map Int.parse))
+  | _ -> Platform.stdout_line "usage: main <input>"
+}

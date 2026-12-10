@@ -1,0 +1,13 @@
+[package]
+name = "dist-gossip"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "dist-gossip-idiomatic"
+path = "idiomatic.rs"
+
+[[bin]]
+name = "dist-gossip-fast"
+path = "fast.rs"
