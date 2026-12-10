@@ -88,12 +88,28 @@ fn find_root() -> Result<PathBuf, String> {
     }
 }
 
-fn selected<'a>(tasks: &'a [Task], flags: &BTreeMap<String, String>) -> Vec<&'a Task> {
+/// The tasks named by `--task` (default all), then every `n`-th of them from
+/// `i` when `--shard i/n` splits a run across jobs.
+fn selected<'a>(
+    tasks: &'a [Task],
+    flags: &BTreeMap<String, String>,
+) -> Result<Vec<&'a Task>, String> {
     let want = list(flags, "task");
-    tasks
+    let shard = match flags.get("shard") {
+        None => (0, 1),
+        Some(s) => s
+            .split_once('/')
+            .and_then(|(i, n)| Some((i.parse::<usize>().ok()?, n.parse::<usize>().ok()?)))
+            .filter(|&(i, n)| i < n)
+            .ok_or_else(|| format!("bad shard `{s}`: expected i/n with i < n"))?,
+    };
+    Ok(tasks
         .iter()
         .filter(|t| want.as_ref().is_none_or(|w| w.contains(&t.id)))
-        .collect()
+        .enumerate()
+        .filter(|(k, _)| k % shard.1 == shard.0)
+        .map(|(_, t)| t)
+        .collect())
 }
 
 fn generate(root: &Path, tasks: &[&Task], scales: &[String]) -> Result<(), String> {
@@ -156,7 +172,7 @@ fn real_main() -> Result<ExitCode, String> {
     let args = parse_args()?;
     let root = find_root()?;
     let all = task::load_all(&root)?;
-    let tasks = selected(&all, &args.flags);
+    let tasks = selected(&all, &args.flags)?;
     let langs = list(&args.flags, "lang");
     let default_scales = if args.command == "check" {
         "check"
