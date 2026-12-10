@@ -14,7 +14,8 @@ if (!artifacts || !worktree) {
 }
 
 const files = (dir) =>
-  readdirSync(dir).flatMap((name) => {
+  // no shard uploaded anything (every measure job skipped or failed early)
+  !existsSync(dir) ? [] : readdirSync(dir).flatMap((name) => {
     const full = path.join(dir, name);
     return statSync(full).isDirectory() ? files(full) : full.endsWith(".json") ? [full] : [];
   });
