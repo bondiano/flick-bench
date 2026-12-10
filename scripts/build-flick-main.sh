@@ -9,9 +9,15 @@ out=$PWD/.flick/main
 src=${FLICK_SRC:-$PWD/.flick/src}
 rm -rf "$out" && mkdir -p "$out/bin"
 if [ -z "${FLICK_SRC:-}" ]; then
-  if [ ! -d "$src/.git" ]; then git clone --quiet --filter=blob:none https://github.com/bondiano/flick-lang "$src"; fi
+  if [ ! -d "$src/.git" ]; then
+    # The Rust cache may already have restored $src/target, so clone beside it
+    # and move only the repository in.
+    rm -rf "$src.clone"
+    git clone --quiet --no-checkout --filter=blob:none https://github.com/bondiano/flick-lang "$src.clone"
+    mkdir -p "$src" && mv "$src.clone/.git" "$src/.git" && rm -rf "$src.clone"
+  fi
   git -C "$src" fetch --quiet origin "$ref"
-  git -C "$src" checkout --quiet --detach FETCH_HEAD
+  git -C "$src" checkout --quiet --force --detach FETCH_HEAD
 fi
 exe=""; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; esac
 (cd "$src" && cargo build --release --locked -p flick -p flick-vm --bin flick --bin flick-vm)
