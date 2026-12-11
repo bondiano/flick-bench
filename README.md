@@ -35,6 +35,7 @@ Needs Rust; every other toolchain is optional and skipped when missing.
 cargo run --release -p flick-bench -- check            # every program once at check scale
 cargo run --release -p flick-bench -- run --scale bench --lang rust,flick
 cargo run --release -p flick-bench -- toolchains        # what was detected
+cargo run --release -p flick-bench -- check --shard 1/3 # every third task from the second
 ```
 
 Flick comes from `FLICK` and `FLICK_VM` (default: `flick` and `flick-vm` on

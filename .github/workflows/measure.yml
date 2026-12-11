@@ -12,6 +12,7 @@ on:
       tasks: { type: string, default: "" }
       langs: { type: string, default: "" }
       extra: { type: string, default: "" }
+      shard: { type: string, default: "", description: "i/n: every n-th selected task from i" }
 
 permissions:
   contents: read
@@ -112,7 +113,9 @@ jobs:
           args=(--scale "${{ inputs.scale }}")
           [ -n "${{ inputs.tasks }}" ] && args+=(--task "${{ inputs.tasks }}")
           [ -n "${{ inputs.langs }}" ] && args+=(--lang "${{ inputs.langs }}")
+          [ -n "${{ inputs.shard }}" ] && args+=(--shard "${{ inputs.shard }}")
           name="${{ inputs.runner }}-${{ inputs.flick }}-${{ inputs.tasks || 'all' }}"
+          shard="${{ inputs.shard }}"; [ -n "$shard" ] && name="$name-shard${shard//\//of}"
           echo "RESULT_NAME=${name//,/_}" >> "$GITHUB_ENV"
           target/release/flick-bench ${{ inputs.command }} "${args[@]}" ${{ inputs.extra }} --out "results/${name//,/_}.json"
       - name: Summary
